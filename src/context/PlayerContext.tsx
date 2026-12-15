@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MediaSession } from '@jofr/capacitor-media-session';
 import { createPlayer, type YTPlayer } from '@/lib/ytPlayer';
 import { searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
@@ -8,15 +9,23 @@ const RELATED_FETCH_LIMIT = 5;
 const SEEK_SECONDS = 10;
 
 function setSafeMediaMetadata(item: FeedItem) {
+  const title = item.title || 'GRB Tube';
+  const artist = item.channel || 'GRB Music';
   try {
     if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: item.title || 'GRB Tube',
-        artist: item.channel || 'GRB Music',
+        title,
+        artist,
         album: 'GRB Tube',
-        artwork: [{ src: thumbnailUrl(item.id), sizes: '480x360', type: 'image/jpeg' }],
       });
     }
+  } catch {}
+  try {
+    MediaSession.setMetadata({
+      title,
+      artist,
+      album: 'GRB Tube',
+    }).catch(() => {});
   } catch {}
 }
 
@@ -26,24 +35,29 @@ function setSafePlaybackState(state: MediaSessionPlaybackState) {
       navigator.mediaSession.playbackState = state;
     }
   } catch {}
+  try {
+    MediaSession.setPlaybackState({ playbackState: state }).catch(() => {});
+  } catch {}
 }
 
 function updateSafePosition(duration: number, position: number) {
+  if (!Number.isFinite(duration) || duration <= 1 || !Number.isFinite(position) || position < 0) return;
+  const safePos = Math.min(position, duration);
   try {
-    if (
-      'mediaSession' in navigator &&
-      'setPositionState' in navigator.mediaSession &&
-      Number.isFinite(duration) &&
-      duration > 1 &&
-      Number.isFinite(position) &&
-      position >= 0
-    ) {
+    if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession) {
       navigator.mediaSession.setPositionState({
         duration,
         playbackRate: 1,
-        position: Math.min(position, duration),
+        position: safePos,
       });
     }
+  } catch {}
+  try {
+    MediaSession.setPositionState({
+      duration,
+      playbackRate: 1,
+      position: safePos,
+    }).catch(() => {});
   } catch {}
 }
 
@@ -354,6 +368,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           navigator.mediaSession.setActionHandler(action, handler);
         }
       } catch {}
+      try {
+        MediaSession.setActionHandler({ action }, handler).catch(() => {});
+      } catch {}
     }
 
     return () => {
@@ -362,6 +379,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           if ('mediaSession' in navigator) {
             navigator.mediaSession.setActionHandler(action, null);
           }
+        } catch {}
+        try {
+          MediaSession.setActionHandler({ action }, null).catch(() => {});
         } catch {}
       }
     };
