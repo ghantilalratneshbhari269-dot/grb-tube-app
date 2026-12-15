@@ -65,6 +65,20 @@ function relatedQueryFor(item: FeedItem): string {
   return `${item.channel} ${cleanTitle}`.slice(0, 180).trim() || item.channel;
 }
 
+function parkHostElement(el: HTMLDivElement) {
+  el.style.position = 'fixed';
+  el.style.top = '0px';
+  el.style.left = '0px';
+  el.style.width = '320px';
+  el.style.height = '180px';
+  el.style.opacity = '0.01';
+  el.style.pointerEvents = 'none';
+  el.style.zIndex = '-1';
+  if (el.parentElement !== document.body && document.body) {
+    document.body.appendChild(el);
+  }
+}
+
 interface PlayerProviderProps {
   children: ReactNode;
 }
@@ -72,9 +86,10 @@ interface PlayerProviderProps {
 export function PlayerProvider({ children }: PlayerProviderProps) {
   const [hostEl] = useState(() => {
     const el = document.createElement('div');
-    el.style.width = '100%';
-    el.style.height = '100%';
     el.style.background = '#000';
+    if (typeof document !== 'undefined' && document.body) {
+      parkHostElement(el);
+    }
     return el;
   });
 
@@ -104,17 +119,32 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const errorHandlerRef = useRef<() => void>(() => undefined);
   const playNextRef = useRef<() => void>(() => undefined);
 
+  useEffect(() => {
+    if (!surfaceRef.current && document.body && hostEl.parentElement !== document.body) {
+      parkHostElement(hostEl);
+    }
+  }, [hostEl]);
+
   const attachVideoSurface = useCallback((el: HTMLDivElement | null) => {
     surfaceRef.current = el;
     if (el) {
+      hostEl.style.position = 'relative';
+      hostEl.style.top = 'auto';
+      hostEl.style.left = 'auto';
+      hostEl.style.width = '100%';
+      hostEl.style.height = '100%';
+      hostEl.style.opacity = '1';
+      hostEl.style.pointerEvents = 'auto';
+      hostEl.style.zIndex = '1';
       el.appendChild(hostEl);
       const iframe = hostEl.querySelector('iframe');
       if (iframe) {
         iframe.style.width = '100%';
         iframe.style.height = '100%';
+        iframe.style.display = 'block';
       }
-    } else if (hostEl.parentElement) {
-      hostEl.parentElement.removeChild(hostEl);
+    } else {
+      parkHostElement(hostEl);
     }
   }, [hostEl]);
 
@@ -129,7 +159,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       }
     };
     audio.onpause = () => {
-      if (bgModeRef.current) {
+      if (bgModeRef.current && userPausedRef.current) {
         setIsPlaying(false);
         setMediaSessionPlaybackState('paused');
       }
@@ -143,14 +173,18 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
     const keepAlive = new Audio(SILENT_WAV);
     keepAlive.loop = true;
-    keepAlive.volume = 0.001;
+    keepAlive.volume = 0.01;
     keepAliveAudioRef.current = keepAlive;
 
     const timer = setInterval(() => {
       if (bgModeRef.current && bgAudioRef.current && !bgAudioRef.current.paused) {
         updateMediaPosition(bgAudioRef.current.duration || 0, bgAudioRef.current.currentTime || 0, 1);
-      } else if (playerRef.current && isPlaying) {
+      } else if (playerRef.current && !userPausedRef.current) {
         try {
+          const state = playerRef.current.getPlayerState();
+          if (document.hidden && state !== 1 && state !== 3) {
+            playerRef.current.playVideo();
+          }
           const d = playerRef.current.getDuration();
           const c = playerRef.current.getCurrentTime();
           updateMediaPosition(d, c, 1);
@@ -167,48 +201,51 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         playerRef.current?.destroy();
       } catch {}
     };
-  }, [isPlaying]);
+  }, []);
 
   useEffect(() => {
-    const switchToBackgroundAudio = async () => {
+    const handleBackgroundTransition = async () => {
       const player = playerRef.current;
       const audio = bgAudioRef.current;
       const current = currentItemRef.current;
-      if (!player || !audio || !current || bgModeRef.current || userPausedRef.current) return;
+      if (!player || !current || userPausedRef.current) return;
 
-      let state = -1;
+      keepAliveAudioRef.current?.play().catch(() => {});
+      setMediaSessionMetadata(current);
+      setMediaSessionPlaybackState('playing');
+
+      try {
+        player.playVideo();
+      } catch {}
+
+      if (!audio || bgModeRef.current) return;
+
       let currentTime = 0;
       try {
-        state = player.getPlayerState();
         currentTime = player.getCurrentTime();
-      } catch {
-        return;
+      } catch {}
+
+      let streamUrl = audioUrlCacheRef.current.get(current.id) ?? null;
+      if (!streamUrl) {
+        streamUrl = await fetchDirectAudioUrl(current.id);
+        if (streamUrl) audioUrlCacheRef.current.set(current.id, streamUrl);
       }
 
-      if (state === 1 || state === 3 || isPlaying) {
-        keepAliveAudioRef.current?.play().catch(() => {});
-        let streamUrl = audioUrlCacheRef.current.get(current.id) ?? null;
-        if (!streamUrl) {
-          streamUrl = await fetchDirectAudioUrl(current.id);
-          if (streamUrl) audioUrlCacheRef.current.set(current.id, streamUrl);
+      if (streamUrl && document.hidden && !userPausedRef.current && currentItemRef.current?.id === current.id) {
+        audio.volume = 1;
+        audio.src = streamUrl;
+        if (currentTime > 0) {
+          try { audio.currentTime = currentTime; } catch {}
         }
-
-        if (streamUrl && document.hidden && currentItemRef.current?.id === current.id) {
-          audio.volume = 1;
-          audio.src = streamUrl;
-          if (currentTime > 0) {
-            try { audio.currentTime = currentTime; } catch {}
-          }
-          try {
-            await audio.play();
-            bgModeRef.current = true;
-            player.pauseVideo();
-            setMediaSessionMetadata(current);
-            setMediaSessionPlaybackState('playing');
-          } catch {
-            bgModeRef.current = false;
-            try { player.playVideo(); } catch {}
-          }
+        try {
+          await audio.play();
+          bgModeRef.current = true;
+          player.pauseVideo();
+          setMediaSessionMetadata(current);
+          setMediaSessionPlaybackState('playing');
+        } catch {
+          bgModeRef.current = false;
+          try { player.playVideo(); } catch {}
         }
       }
     };
@@ -216,21 +253,25 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     const restoreForegroundVideo = () => {
       const player = playerRef.current;
       const audio = bgAudioRef.current;
-      if (!player || !audio || !bgModeRef.current) return;
+      if (!player) return;
 
-      bgModeRef.current = false;
-      const resumeTime = audio.currentTime || 0;
-      const wasPlaying = !audio.paused;
-      audio.pause();
-      try {
-        if (resumeTime > 0) player.seekTo(resumeTime, true);
-        if (wasPlaying) player.playVideo();
-      } catch {}
+      if (audio && bgModeRef.current) {
+        bgModeRef.current = false;
+        const resumeTime = audio.currentTime || 0;
+        audio.pause();
+        try {
+          if (resumeTime > 0) player.seekTo(resumeTime, true);
+        } catch {}
+      }
+
+      if (!userPausedRef.current) {
+        try { player.playVideo(); } catch {}
+      }
     };
 
     const onVisibility = () => {
       if (document.hidden) {
-        void switchToBackgroundAudio();
+        void handleBackgroundTransition();
       } else {
         restoreForegroundVideo();
       }
@@ -238,7 +279,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [isPlaying]);
+  }, []);
 
   const updateUpNext = useCallback(() => {
     const current = currentItemRef.current;
@@ -283,6 +324,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const ensurePlayerReady = useCallback((): Promise<YTPlayer> => {
     if (playerRef.current) return Promise.resolve(playerRef.current);
     if (playerPromiseRef.current) return playerPromiseRef.current;
+    if (!surfaceRef.current && document.body && hostEl.parentElement !== document.body) {
+      parkHostElement(hostEl);
+    }
     playerPromiseRef.current = createPlayer(hostEl, {
       width: '100%',
       height: '100%',
@@ -408,12 +452,23 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       if (state === 1) {
         setStatus('ready');
         setIsPlaying(true);
+        keepAliveAudioRef.current?.play().catch(() => {});
         const current = currentItemRef.current;
         if (current) setMediaSessionMetadata(current);
         setMediaSessionPlaybackState('playing');
       } else if (state === 2) {
+        if (document.hidden && !userPausedRef.current) {
+          keepAliveAudioRef.current?.play().catch(() => {});
+          setTimeout(() => {
+            try {
+              playerRef.current?.playVideo();
+            } catch {}
+          }, 120);
+          return;
+        }
         setStatus('ready');
         setIsPlaying(false);
+        keepAliveAudioRef.current?.pause();
         setMediaSessionPlaybackState('paused');
       } else if (state === 5) {
         setStatus('ready');
@@ -435,6 +490,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       updateUpNext();
       setStatus('error');
       setIsPlaying(false);
+      keepAliveAudioRef.current?.pause();
       setMediaSessionPlaybackState('none');
     };
   }, [updateUpNext]);
@@ -443,9 +499,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     if (bgModeRef.current && bgAudioRef.current) {
       if (bgAudioRef.current.paused) {
         userPausedRef.current = false;
+        keepAliveAudioRef.current?.play().catch(() => {});
         bgAudioRef.current.play().catch(() => {});
       } else {
         userPausedRef.current = true;
+        keepAliveAudioRef.current?.pause();
         bgAudioRef.current.pause();
       }
       return;
@@ -456,9 +514,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     try { state = player.getPlayerState(); } catch { return; }
     if (state === 1 || state === 3) {
       userPausedRef.current = true;
+      keepAliveAudioRef.current?.pause();
       player.pauseVideo();
     } else {
       userPausedRef.current = false;
+      keepAliveAudioRef.current?.play().catch(() => {});
       player.playVideo();
     }
   }, []);
@@ -479,6 +539,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   useEffect(() => {
     const playFromMediaSession = () => {
       userPausedRef.current = false;
+      keepAliveAudioRef.current?.play().catch(() => {});
       if (bgModeRef.current && bgAudioRef.current) {
         bgAudioRef.current.play().catch(() => {});
         return;
@@ -487,6 +548,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     };
     const pauseFromMediaSession = () => {
       userPausedRef.current = true;
+      keepAliveAudioRef.current?.pause();
       if (bgModeRef.current && bgAudioRef.current) {
         bgAudioRef.current.pause();
         return;
