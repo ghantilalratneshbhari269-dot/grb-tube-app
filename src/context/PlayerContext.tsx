@@ -80,7 +80,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const playerRef = useRef<YTPlayer | null>(null);
   const playerPromiseRef = useRef<Promise<YTPlayer> | null>(null);
   const bgAudioRef = useRef<HTMLAudioElement | null>(null);
+  const keepAliveAudioRef = useRef<HTMLAudioElement | null>(null);
   const bgModeRef = useRef(false);
+  const userPausedRef = useRef(false);
   const audioUnlockedRef = useRef(false);
   const audioUrlCacheRef = useRef>(new Map());
   const requestIdRef = useRef(0);
@@ -110,22 +112,27 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   const unlockAudioElement = useCallback(() => {
     const audio = bgAudioRef.current;
-    if (!audio || audioUnlockedRef.current) return;
-    try {
-      audio.src = SILENT_WAV;
-      audio.volume = 0.01;
-      const p = audio.play();
-      if (p) {
-        p.then(() => {
-          audio.pause();
-          audio.volume = 1;
-          audioUnlockedRef.current = true;
-        }).catch(() => {
-          audio.volume = 1;
-        });
+    if (audio && !audioUnlockedRef.current) {
+      try {
+        audio.src = SILENT_WAV;
+        audio.volume = 0.01;
+        const p = audio.play();
+        if (p) {
+          p.then(() => {
+            audio.pause();
+            audio.volume = 1;
+            audioUnlockedRef.current = true;
+          }).catch(() => {
+            audio.volume = 1;
+          });
+        }
+      } catch {
+        audio.volume = 1;
       }
-    } catch {
-      audio.volume = 1;
+    }
+    const keepAlive = keepAliveAudioRef.current;
+    if (keepAlive) {
+      keepAlive.play().catch(() => {});
     }
   }, []);
 
@@ -152,10 +159,20 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     };
     bgAudioRef.current = audio;
 
+    // Silent looping audio keeps Android WebView & MediaSession alive when screen locks
+    const keepAlive = new Audio(SILENT_WAV);
+    keepAlive.loop = true;
+    keepAlive.volume = 0.001;
+    keepAlive.setAttribute('playsinline', 'true');
+    keepAliveAudioRef.current = keepAlive;
+
     return () => {
       audio.pause();
       audio.src = '';
       bgAudioRef.current = null;
+      keepAlive.pause();
+      keepAlive.src = '';
+      keepAliveAudioRef.current = null;
       try {
         playerRef.current?.destroy();
       } catch {}
@@ -171,7 +188,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       const player = playerRef.current;
       const audio = bgAudioRef.current;
       const current = currentItemRef.current;
-      if (!player || !audio || !current || bgModeRef.current) return;
+      if (!player || !audio || !current || bgModeRef.current || userPausedRef.current) return;
 
       let state = -1;
       let currentTime = 0;
@@ -183,10 +200,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       }
 
       if (state === 1 || state === 3 || isPlaying) {
-        bgModeRef.current = true;
-        try {
-          player.pauseVideo();
-        } catch {}
+        keepAliveAudioRef.current?.play().catch(() => {});
 
         let streamUrl = audioUrlCacheRef.current.get(current.id) ?? null;
         if (!streamUrl) {
@@ -194,6 +208,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           if (streamUrl) audioUrlCacheRef.current.set(current.id, streamUrl);
         }
 
+        // Only pause YouTube player AFTER direct audio stream is verified and playing
         if (streamUrl && document.hidden && currentItemRef.current?.id === current.id) {
           audio.volume = 1;
           if (audio.src !== streamUrl) {
@@ -204,9 +219,24 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
               audio.currentTime = currentTime;
             } catch {}
           }
-          setMediaSessionMetadata(current);
-          setMediaSessionPlaybackState('playing');
-          audio.play().catch(() => {});
+          try {
+            await audio.play();
+            bgModeRef.current = true;
+            player.pauseVideo();
+            setMediaSessionMetadata(current);
+            setMediaSessionPlaybackState('playing');
+          } catch {
+            // If HTML5 audio fails, keep YouTube player running
+            bgModeRef.current = false;
+            try {
+              player.playVideo();
+            } catch {}
+          }
+        } else {
+          // Keep YouTube player playing in background if direct stream isn't ready
+          try {
+            player.playVideo();
+          } catch {}
         }
       }
     };
@@ -311,6 +341,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   const play = useCallback(
     async (item: FeedItem, queue: FeedItem[] = []) => {
+      userPausedRef.current = false;
       unlockAudioElement();
 
       const requestId = ++requestIdRef.current;
@@ -332,11 +363,15 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           audioUrlCacheRef.current.set(item.id, url);
           if (bgAudioRef.current && currentItemRef.current?.id === item.id) {
             if (document.hidden) {
-              bgModeRef.current = true;
               bgAudioRef.current.volume = 1;
               bgAudioRef.current.src = url;
-              bgAudioRef.current.play().catch(() => {});
-              setStatus('ready');
+              bgAudioRef.current.play().then(() => {
+                bgModeRef.current = true;
+                try {
+                  playerRef.current?.pauseVideo();
+                } catch {}
+                setStatus('ready');
+              }).catch(() => {});
             } else {
               bgAudioRef.current.src = url;
             }
@@ -345,16 +380,16 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       });
 
       if (document.hidden && bgAudioRef.current) {
-        bgModeRef.current = true;
         const cached = audioUrlCacheRef.current.get(item.id);
         if (cached) {
+          bgModeRef.current = true;
           bgAudioRef.current.volume = 1;
           bgAudioRef.current.src = cached;
           bgAudioRef.current.play().catch(() => {});
           setStatus('ready');
+          void ensureRelated();
+          return;
         }
-        void ensureRelated();
-        return;
       }
 
       bgModeRef.current = false;
@@ -390,6 +425,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, [ensurePlayerReady]);
 
   const playNext = useCallback(() => {
+    userPausedRef.current = false;
     unlockAudioElement();
     const requestId = requestIdRef.current;
     const next = upNextRef.current[0];
@@ -405,6 +441,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, [ensureRelated, play, unlockAudioElement]);
 
   const playPrevious = useCallback(() => {
+    userPausedRef.current = false;
     unlockAudioElement();
     const current = currentItemRef.current;
     if (!current) return;
@@ -442,6 +479,13 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         if (current) setMediaSessionMetadata(current);
         setMediaSessionPlaybackState('playing');
       } else if (state === 2) {
+        // If Android WebView auto-paused on screen lock without user pressing pause, resume immediately
+        if (document.hidden && !userPausedRef.current && currentItemRef.current) {
+          try {
+            playerRef.current?.playVideo();
+          } catch {}
+          return;
+        }
         setStatus('ready');
         setIsPlaying(false);
         setMediaSessionPlaybackState('paused');
@@ -472,8 +516,13 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const togglePlayPause = useCallback(() => {
     unlockAudioElement();
     if (bgModeRef.current && bgAudioRef.current) {
-      if (bgAudioRef.current.paused) bgAudioRef.current.play().catch(() => {});
-      else bgAudioRef.current.pause();
+      if (bgAudioRef.current.paused) {
+        userPausedRef.current = false;
+        bgAudioRef.current.play().catch(() => {});
+      } else {
+        userPausedRef.current = true;
+        bgAudioRef.current.pause();
+      }
       return;
     }
     const player = playerRef.current;
@@ -484,8 +533,13 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     } catch {
       return;
     }
-    if (state === 1 || state === 3) player.pauseVideo();
-    else player.playVideo();
+    if (state === 1 || state === 3) {
+      userPausedRef.current = true;
+      player.pauseVideo();
+    } else {
+      userPausedRef.current = false;
+      player.playVideo();
+    }
   }, [unlockAudioElement]);
 
   const seekBy = useCallback((seconds: number) => {
@@ -503,6 +557,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   useEffect(() => {
     const playFromMediaSession = () => {
+      userPausedRef.current = false;
+      keepAliveAudioRef.current?.play().catch(() => {});
       if (bgModeRef.current && bgAudioRef.current) {
         bgAudioRef.current.play().catch(() => {});
         return;
@@ -510,6 +566,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       playerRef.current?.playVideo();
     };
     const pauseFromMediaSession = () => {
+      userPausedRef.current = true;
+      keepAliveAudioRef.current?.pause();
       if (bgModeRef.current && bgAudioRef.current) {
         bgAudioRef.current.pause();
         return;
@@ -548,12 +606,14 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, [playNext, playPrevious, seekBy]);
 
   const close = useCallback(() => {
+    userPausedRef.current = true;
     requestIdRef.current++;
     bgModeRef.current = false;
     if (bgAudioRef.current) {
       bgAudioRef.current.pause();
       bgAudioRef.current.src = '';
     }
+    keepAliveAudioRef.current?.pause();
     queueRef.current = [];
     currentItemRef.current = null;
     upNextRef.current = [];
