@@ -16,6 +16,14 @@ const SAFE_LOCAL_ARTWORK = [
   },
 ];
 
+const BHOJPURI_KEYWORDS =
+  /(bhojpuri|भोजपुरी|pawan singh|पवन सिंह|khesari|खेसारी|shilpi raj|शिल्पी राज|neelkamal|नीलकमल|arvind akela|kallu|कल्लू|pramod premi|प्रमोद प्रेमी|rites[h]? pandey|रितेश पांडे|dinesh lal|nirahua|निरहुआ|ant[a]?ra singh|अंतरा सिंह|samar singh|समर सिंह|tuntun yadav|टुनटुन यादव|gunjan singh|गुंजन सिंह|ankush raja|अंकुश राजा|magahi|मगही|maithili|मैथिली|wave music|aadishakti|worldwide records bhojpuri|saregama hum bhojpuri|team films bhojpuri|annapurna films|vr music)/i;
+
+function detectSongLanguage(item: FeedItem): 'bhojpuri' | 'hindi' {
+  const combined = `${item.title} ${item.channel}`;
+  return BHOJPURI_KEYWORDS.test(combined) ? 'bhojpuri' : 'hindi';
+}
+
 function setSafeMediaMetadata(item: FeedItem) {
   const title = item.title || 'GRB Tube';
   const artist = item.channel || 'GRB Music';
@@ -72,8 +80,10 @@ function updateSafePosition(duration: number, position: number) {
 }
 
 function relatedQueryFor(item: FeedItem): string {
+  const lang = detectSongLanguage(item);
   const cleanTitle = item.title.split('|')[0].replace(/[#].*$/, '').trim();
-  return `${item.channel} ${cleanTitle}`.slice(0, 180).trim() || item.channel;
+  const base = `${item.channel} ${cleanTitle}`.slice(0, 140).trim() || item.channel;
+  return lang === 'bhojpuri' ? `${base} Bhojpuri song` : `${base} Hindi Bollywood song`;
 }
 
 function parkHostInBackground(el: HTMLDivElement) {
@@ -239,10 +249,16 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setUpNext([]);
       return;
     }
+    const currentLang = detectSongLanguage(current);
     const queue = queueRef.current;
     const index = queue.findIndex((item) => item.id === current.id);
     const candidates = index >= 0 ? queue.slice(index + 1) : queue.filter((item) => !playedRef.current.has(item.id));
-    const filtered = candidates.filter((item) => !failedRef.current.has(item.id) && !playedRef.current.has(item.id));
+    const filtered = candidates.filter(
+      (item) =>
+        !failedRef.current.has(item.id) &&
+        !playedRef.current.has(item.id) &&
+        detectSongLanguage(item) === currentLang
+    );
     upNextRef.current = filtered;
     setUpNext(filtered);
     setCanSkip(index > 0 || filtered.length > 0);
@@ -254,6 +270,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     if (upNextRef.current.length >= RELATED_THRESHOLD) return;
     fetchingRef.current = true;
     setQueueLoading(true);
+    const targetLang = detectSongLanguage(current);
     try {
       const videos = await searchVideos(relatedQueryFor(current));
       if (currentItemRef.current !== current) return;
@@ -261,9 +278,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       for (const item of queueRef.current) known.add(item.id);
       for (const id of playedRef.current) known.add(id);
       for (const id of failedRef.current) known.add(id);
-      const fresh = videos.filter((item) => !known.has(item.id)).slice(0, RELATED_FETCH_LIMIT);
-      if (fresh.length > 0) {
-        queueRef.current = [...queueRef.current, ...fresh];
+      const sameLangFresh = videos
+        .filter((item) => !known.has(item.id) && detectSongLanguage(item) === targetLang)
+        .slice(0, RELATED_FETCH_LIMIT);
+      if (sameLangFresh.length > 0) {
+        queueRef.current = [...queueRef.current, ...sameLangFresh];
         updateUpNext();
       }
     } catch {} finally {
@@ -327,7 +346,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     async (item: FeedItem, queue: FeedItem[] = []) => {
       userPausedRef.current = false;
       const requestId = ++requestIdRef.current;
-      const base = queue.length > 0 ? queue : queueRef.current;
+      const targetLang = detectSongLanguage(item);
+      const base = (queue.length > 0 ? queue : queueRef.current).filter(
+        (entry) => entry.id === item.id || detectSongLanguage(entry) === targetLang
+      );
       const withItem = base.some((entry) => entry.id === item.id) ? base : [item, ...base];
       queueRef.current = withItem;
       currentItemRef.current = item;
@@ -350,11 +372,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
       void ensureRelated();
 
-      // Always launch the visible video player first so video plays inside the screen
       const videoStarted = await playWithVideoPlayer(item, requestId);
       if (videoStarted || requestId !== requestIdRef.current) return;
 
-      // Fallback to direct server audio if video player could not initialize
       const links = item.audioUrl
         ? { audioUrl: item.audioUrl, videoUrl: null }
         : await fetchStreamLinks(item.id);
