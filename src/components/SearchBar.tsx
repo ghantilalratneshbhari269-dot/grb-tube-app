@@ -22,7 +22,7 @@ export default function SearchBar({ onSubmit }: SearchBarProps) {
           type="text"
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder="YouTube सर्च करें या गाना खोजें..."
+          placeholder="GRB Tube सर्च करें या गाना खोजें..."
           aria-label="Search songs"
           className="w-full bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none"
         />
