@@ -108,6 +108,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     surfaceRef.current = el;
     if (el) {
       el.appendChild(hostEl);
+      const iframe = hostEl.querySelector('iframe');
+      if (iframe) {
+        iframe.style.width = '100%';
+        iframe.style.height = '100%';
+      }
     } else if (hostEl.parentElement) {
       hostEl.parentElement.removeChild(hostEl);
     }
