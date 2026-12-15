@@ -8,6 +8,15 @@ const RELATED_THRESHOLD = 3;
 const RELATED_FETCH_LIMIT = 5;
 const SEEK_SECONDS = 10;
 
+// Tiny 1x1 transparent PNG so MediaSessionPlugin.java:131 never receives null artwork
+const SAFE_LOCAL_ARTWORK = [
+  {
+    src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    sizes: '96x96',
+    type: 'image/png',
+  },
+];
+
 function setSafeMediaMetadata(item: FeedItem) {
   const title = item.title || 'GRB Tube';
   const artist = item.channel || 'GRB Music';
@@ -17,6 +26,7 @@ function setSafeMediaMetadata(item: FeedItem) {
         title,
         artist,
         album: 'GRB Tube',
+        artwork: SAFE_LOCAL_ARTWORK,
       });
     }
   } catch {}
@@ -25,6 +35,7 @@ function setSafeMediaMetadata(item: FeedItem) {
       title,
       artist,
       album: 'GRB Tube',
+      artwork: SAFE_LOCAL_ARTWORK,
     }).catch(() => {});
   } catch {}
 }
