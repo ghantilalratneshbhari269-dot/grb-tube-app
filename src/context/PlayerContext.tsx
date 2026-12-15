@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MediaSession } from '@jofr/capacitor-media-session';
 import { fetchDirectAudioUrl, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
 
@@ -7,53 +6,45 @@ const RELATED_THRESHOLD = 3;
 const RELATED_FETCH_LIMIT = 5;
 const SEEK_SECONDS = 10;
 
-function setMediaSessionMetadata(item: FeedItem) {
-  const artwork = [
-    { src: thumbnailUrl(item.id), sizes: '480x360', type: 'image/jpeg' },
-    { src: `https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg`, sizes: '1280x720', type: 'image/jpeg' },
-  ];
-
-  if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: item.title,
-      artist: item.channel,
-      album: 'GRB Tube',
-      artwork,
-    });
-  }
-
-  MediaSession.setMetadata({
-    title: item.title,
-    artist: item.channel,
-    album: 'GRB Tube',
-    artwork,
-  }).catch(() => {});
-}
-
-function setMediaSessionPlaybackState(state: MediaSessionPlaybackState) {
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.playbackState = state;
-  }
-  MediaSession.setPlaybackState({ playbackState: state }).catch(() => {});
-}
-
-function updateMediaPosition(duration: number, position: number, playbackRate = 1) {
-  if (duration > 0 && Number.isFinite(duration)) {
-    if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration,
-          playbackRate,
-          position: Math.min(position, duration),
-        });
-      } catch {}
+function setSafeMediaMetadata(item: FeedItem) {
+  try {
+    if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
+      const safeImg = item.thumbnail && item.thumbnail.startsWith('http') ? item.thumbnail : thumbnailUrl(item.id);
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: item.title || 'GRB Tube',
+        artist: item.channel || 'GRB Music',
+        album: 'GRB Tube',
+        artwork: safeImg ? [{ src: safeImg, sizes: '512x512', type: 'image/jpeg' }] : [],
+      });
     }
-    MediaSession.setPositionState({
-      duration,
-      playbackRate,
-      position: Math.min(position, duration),
-    }).catch(() => {});
-  }
+  } catch {}
+}
+
+function setSafePlaybackState(state: MediaSessionPlaybackState) {
+  try {
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.playbackState = state;
+    }
+  } catch {}
+}
+
+function updateSafePosition(duration: number, position: number) {
+  try {
+    if (
+      'mediaSession' in navigator &&
+      'setPositionState' in navigator.mediaSession &&
+      Number.isFinite(duration) &&
+      duration > 1 &&
+      Number.isFinite(position) &&
+      position >= 0
+    ) {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: 1,
+        position: Math.min(position, duration),
+      });
+    }
+  } catch {}
 }
 
 function relatedQueryFor(item: FeedItem): string {
@@ -84,9 +75,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const fetchingRef = useRef(false);
   const playNextRef = useRef<() => void>(() => undefined);
 
-  const attachVideoSurface = useCallback((_el: HTMLDivElement | null) => {
-    // Direct MP3 mode: visual artwork is rendered directly in FullscreenPlayer.
-  }, []);
+  const attachVideoSurface = useCallback((_el: HTMLDivElement | null) => {}, []);
 
   useEffect(() => {
     const audio = new Audio();
@@ -97,13 +86,13 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setStatus('ready');
       setIsPlaying(true);
       const current = currentItemRef.current;
-      if (current) setMediaSessionMetadata(current);
-      setMediaSessionPlaybackState('playing');
+      if (current) setSafeMediaMetadata(current);
+      setSafePlaybackState('playing');
     };
 
     audio.onpause = () => {
       setIsPlaying(false);
-      setMediaSessionPlaybackState('paused');
+      setSafePlaybackState('paused');
     };
 
     audio.onwaiting = () => {
@@ -112,7 +101,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
     audio.onended = () => {
       setIsPlaying(false);
-      setMediaSessionPlaybackState('paused');
+      setSafePlaybackState('paused');
       playNextRef.current();
     };
 
@@ -121,14 +110,14 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       if (current) failedRef.current.add(current.id);
       setStatus('error');
       setIsPlaying(false);
-      setMediaSessionPlaybackState('none');
+      setSafePlaybackState('none');
     };
 
     audioRef.current = audio;
 
     const timer = setInterval(() => {
       if (audioRef.current && !audioRef.current.paused) {
-        updateMediaPosition(audioRef.current.duration || 0, audioRef.current.currentTime || 0, 1);
+        updateSafePosition(audioRef.current.duration || 0, audioRef.current.currentTime || 0);
       }
     }, 1000);
 
@@ -189,11 +178,12 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       playedRef.current.add(item.id);
       updateUpNext();
 
-      setTrack({ id: item.id, title: item.title, channel: item.channel, thumbnail: thumbnailUrl(item.id) });
+      const safeThumb = item.thumbnail && item.thumbnail.startsWith('http') ? item.thumbnail : thumbnailUrl(item.id);
+      setTrack({ id: item.id, title: item.title, channel: item.channel, thumbnail: safeThumb });
       setStatus('loading');
       setIsPlaying(false);
-      setMediaSessionMetadata(item);
-      setMediaSessionPlaybackState('playing');
+      setSafeMediaMetadata(item);
+      setSafePlaybackState('playing');
 
       const audio = audioRef.current;
       if (audio) {
@@ -215,7 +205,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         updateUpNext();
         setStatus('error');
         setIsPlaying(false);
-        setMediaSessionPlaybackState('none');
+        setSafePlaybackState('none');
         return;
       }
 
@@ -229,7 +219,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         if (requestId === requestIdRef.current) {
           setStatus('error');
           setIsPlaying(false);
-          setMediaSessionPlaybackState('none');
+          setSafePlaybackState('none');
         }
       }
     },
@@ -297,18 +287,20 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     ];
 
     for (const [action, handler] of handlers) {
-      if ('mediaSession' in navigator) {
-        try { navigator.mediaSession.setActionHandler(action, handler); } catch {}
-      }
-      MediaSession.setActionHandler({ action }, handler).catch(() => {});
+      try {
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.setActionHandler(action, handler);
+        }
+      } catch {}
     }
 
     return () => {
       for (const [action] of handlers) {
-        if ('mediaSession' in navigator) {
-          try { navigator.mediaSession.setActionHandler(action, null); } catch {}
-        }
-        MediaSession.setActionHandler({ action }, null).catch(() => {});
+        try {
+          if ('mediaSession' in navigator) {
+            navigator.mediaSession.setActionHandler(action, null);
+          }
+        } catch {}
       }
     };
   }, [playNext, playPrevious, seekBy]);
@@ -324,7 +316,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     upNextRef.current = [];
     playedRef.current = new Set();
     setUpNext([]);
-    setMediaSessionPlaybackState('none');
+    setSafePlaybackState('none');
     setTrack(null);
     setStatus('idle');
     setIsPlaying(false);
