@@ -5,6 +5,7 @@ export interface YTPlayer {
   loadVideoById(videoId: string): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   getCurrentTime(): number;
+  getDuration(): number;
   getPlayerState(): number;
   destroy(): void;
 }
@@ -91,9 +92,7 @@ export function createPlayer(element: HTMLElement, config: YTPlayerConfig): Prom
               setTimeout(() => {
                 try {
                   event.target.playVideo();
-                } catch {
-                  // Ignore play retry errors
-                }
+                } catch {}
               }, 150);
               return;
             }
@@ -107,7 +106,15 @@ export function createPlayer(element: HTMLElement, config: YTPlayerConfig): Prom
         };
 
         try {
-          void new YT.Player(element, { ...config, events });
+          void new YT.Player(element, {
+            ...config,
+            playerVars: {
+              origin: 'https://www.youtube.com',
+              widget_referrer: 'https://www.youtube.com',
+              ...config.playerVars,
+            },
+            events,
+          });
         } catch (err) {
           reject(err instanceof Error ? err : new Error('Failed to create player'));
         }
