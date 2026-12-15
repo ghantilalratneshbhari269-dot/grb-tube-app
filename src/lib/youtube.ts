@@ -59,7 +59,7 @@ const FALLBACK_VIDEOS: FeedItem[] = [
 
 export function thumbnailUrl(id: string): string {
   if (id.startsWith('saavn_')) {
-    return `https://c.saavncdn.com/editorial/BhojpuriHits_20240101000000_500x500.jpg`;
+    return 'https://i.ytimg.com/vi/c1y0X86w3c4/hqdefault.jpg';
   }
   return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 }
@@ -96,26 +96,35 @@ function decodeHtmlEntities(text: string): string {
     .replace(/&gt;/g, '>');
 }
 
+function normalizeAudioLink(rawUrl: string): string {
+  const httpsUrl = rawUrl.replace(/^http:\/\//i, 'https://');
+  // Replace restricted saavncdn subdomains with direct public CDN host
+  return httpsUrl.replace(/^https:\/\/aac\.saavncdn\.com/i, 'https://sklktcdnems03.cdnsrv.jio.com/aac.saavncdn.com');
+}
+
 function extractBestSaavnStream(downloadUrl?: Array<{ url?: string; link?: string; quality?: string }>): string | null {
   if (!Array.isArray(downloadUrl) || downloadUrl.length === 0) return null;
   const best =
-    downloadUrl.find((u) => u.quality === '320kbps') ??
     downloadUrl.find((u) => u.quality === '160kbps') ??
+    downloadUrl.find((u) => u.quality === '320kbps') ??
+    downloadUrl.find((u) => u.quality === '96kbps') ??
     downloadUrl[downloadUrl.length - 1];
   const link = best?.url ?? best?.link;
   if (typeof link === 'string' && link.startsWith('http')) {
-    return link.replace(/^http:\/\//i, 'https://');
+    return normalizeAudioLink(link);
   }
   return null;
 }
 
 function extractBestSaavnImage(image?: Array<{ url?: string; link?: string; quality?: string }>): string {
-  if (!Array.isArray(image) || image.length === 0) return '';
+  if (!Array.isArray(image) || image.length === 0) return 'https://i.ytimg.com/vi/c1y0X86w3c4/hqdefault.jpg';
   const best =
     image.find((img) => img.quality === '500x500') ??
     image[image.length - 1];
   const link = best?.url ?? best?.link;
-  return typeof link === 'string' && link.startsWith('http') ? link.replace(/^http:\/\//i, 'https://') : '';
+  return typeof link === 'string' && link.startsWith('http')
+    ? link.replace(/^http:\/\//i, 'https://')
+    : 'https://i.ytimg.com/vi/c1y0X86w3c4/hqdefault.jpg';
 }
 
 async function searchSaavnSongsPage(query: string, page = 1): Promise<SearchPage> {
