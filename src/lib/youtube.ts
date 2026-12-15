@@ -23,6 +23,13 @@ export interface SearchPage {
   nextPageToken: string | null;
 }
 
+export interface StreamLinks {
+  audioUrl: string | null;
+  videoUrl: string | null;
+}
+
+export const GRB_SERVER_URL = 'https://grb-music-server.onrender.com';
+
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
   'https://api.piped.private.coffee',
@@ -167,6 +174,25 @@ export async function searchVideos(
   return page.videos;
 }
 
-export async function fetchDirectAudioUrl(_videoId: string): Promise<string | null> {
-  return null;
+export async function fetchStreamLinks(videoId: string): Promise<StreamLinks> {
+  if (!VIDEO_ID_PATTERN.test(videoId)) {
+    return { audioUrl: null, videoUrl: null };
+  }
+  try {
+    const data = (await fetchJsonWithTimeout(
+      `${GRB_SERVER_URL}/stream/${encodeURIComponent(videoId)}`,
+      45000
+    )) as { audioUrl?: string | null; videoUrl?: string | null };
+    return {
+      audioUrl: typeof data.audioUrl === 'string' && data.audioUrl ? data.audioUrl : null,
+      videoUrl: typeof data.videoUrl === 'string' && data.videoUrl ? data.videoUrl : null,
+    };
+  } catch {
+    return { audioUrl: null, videoUrl: null };
+  }
+}
+
+export async function fetchDirectAudioUrl(videoId: string): Promise<string | null> {
+  const links = await fetchStreamLinks(videoId);
+  return links.audioUrl;
 }
