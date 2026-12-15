@@ -42,7 +42,7 @@ const INVIDIOUS_INSTANCES = [
   'https://invidious.tiekoetter.com',
 ];
 
-const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,20}$/;
+const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{4,30}$/;
 const audioUrlMemoryCache = new Map<string, string>();
 const titleMemoryCache = new Map<string, string>();
 
@@ -58,6 +58,9 @@ const FALLBACK_VIDEOS: FeedItem[] = [
 ];
 
 export function thumbnailUrl(id: string): string {
+  if (id.startsWith('saavn_')) {
+    return `https://c.saavncdn.com/editorial/BhojpuriHits_20240101000000_500x500.jpg`;
+  }
   return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 }
 
@@ -84,6 +87,104 @@ async function fetchJsonWithTimeout(url: string, ms = 7000): Promise<unknown> {
   }
 }
 
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function extractBestSaavnStream(downloadUrl?: Array<{ url?: string; link?: string; quality?: string }>): string | null {
+  if (!Array.isArray(downloadUrl) || downloadUrl.length === 0) return null;
+  const best =
+    downloadUrl.find((u) => u.quality === '320kbps') ??
+    downloadUrl.find((u) => u.quality === '160kbps') ??
+    downloadUrl[downloadUrl.length - 1];
+  const link = best?.url ?? best?.link;
+  if (typeof link === 'string' && link.startsWith('http')) {
+    return link.replace(/^http:\/\//i, 'https://');
+  }
+  return null;
+}
+
+function extractBestSaavnImage(image?: Array<{ url?: string; link?: string; quality?: string }>): string {
+  if (!Array.isArray(image) || image.length === 0) return '';
+  const best =
+    image.find((img) => img.quality === '500x500') ??
+    image[image.length - 1];
+  const link = best?.url ?? best?.link;
+  return typeof link === 'string' && link.startsWith('http') ? link.replace(/^http:\/\//i, 'https://') : '';
+}
+
+async function searchSaavnSongsPage(query: string, page = 1): Promise<SearchPage> {
+  const cleaned = query.replace(/[#@|]/g, ' ').replace(/\s+/g, ' ').trim() || 'Bhojpuri hits';
+  return await Promise.any(
+    SAAVN_API_INSTANCES.map(async (base) => {
+      const res = (await fetchJsonWithTimeout(
+        `${base}/search/songs?query=${encodeURIComponent(cleaned)}&page=${page}&limit=20`,
+        6500
+      )) as {
+        data?: {
+          results?: Array<{
+            id?: string;
+            name?: string;
+            title?: string;
+            duration?: number | string;
+            playCount?: number | string;
+            year?: string;
+            primaryArtists?: string;
+            artists?: { primary?: Array<{ name?: string }> };
+            image?: Array<{ url?: string; link?: string; quality?: string }>;
+            downloadUrl?: Array<{ url?: string; link?: string; quality?: string }>;
+          }>;
+        };
+      };
+
+      const results = res?.data?.results ?? [];
+      const videos: FeedItem[] = [];
+
+      for (const song of results) {
+        const rawId = typeof song.id === 'string' ? song.id : '';
+        const streamUrl = extractBestSaavnStream(song.downloadUrl);
+        if (!rawId || !streamUrl) continue;
+
+        const id = `saavn_${rawId}`;
+        const rawTitle = typeof song.name === 'string' ? song.name : typeof song.title === 'string' ? song.title : 'Bhojpuri Song';
+        const title = decodeHtmlEntities(rawTitle);
+
+        let artist = typeof song.primaryArtists === 'string' ? song.primaryArtists : '';
+        if (!artist && Array.isArray(song.artists?.primary)) {
+          artist = song.artists!.primary.map((a) => a.name).filter(Boolean).join(', ');
+        }
+        const channel = decodeHtmlEntities(artist || 'GRB Music');
+        const thumb = extractBestSaavnImage(song.image);
+
+        audioUrlMemoryCache.set(id, streamUrl);
+        titleMemoryCache.set(id, title);
+
+        videos.push({
+          id,
+          title,
+          channel,
+          thumbnail: thumb,
+          duration: Number(song.duration) || 0,
+          views: Number(song.playCount) || 0,
+          uploaded: Number(song.year) || 2026,
+          audioUrl: streamUrl,
+        });
+      }
+
+      if (videos.length === 0) throw new Error('Empty Saavn');
+      return {
+        videos,
+        nextPageToken: `saavn:${page + 1}`,
+      };
+    })
+  );
+}
+
 function cleanSongQuery(rawTitle: string): string {
   return rawTitle
     .split('|')[0]
@@ -97,36 +198,9 @@ function cleanSongQuery(rawTitle: string): string {
 async function searchSaavnAudioUrl(songQuery: string): Promise<string | null> {
   const cleaned = cleanSongQuery(songQuery);
   if (!cleaned) return null;
-
   try {
-    return await Promise.any(
-      SAAVN_API_INSTANCES.map(async (base) => {
-        const res = (await fetchJsonWithTimeout(
-          `${base}/search/songs?query=${encodeURIComponent(cleaned)}&limit=3`,
-          6500
-        )) as {
-          data?: {
-            results?: Array<{
-              downloadUrl?: Array<{ url?: string; link?: string; quality?: string }>;
-            }>;
-          };
-        };
-
-        const results = res?.data?.results ?? [];
-        for (const song of results) {
-          const urls = song.downloadUrl ?? [];
-          const best =
-            urls.find((u) => u.quality === '320kbps') ??
-            urls.find((u) => u.quality === '160kbps') ??
-            urls[urls.length - 1];
-          const link = best?.url ?? best?.link;
-          if (typeof link === 'string' && link.startsWith('http')) {
-            return link.replace(/^http:\/\//i, 'https://');
-          }
-        }
-        throw new Error('No Saavn stream');
-      })
-    );
+    const page = await searchSaavnSongsPage(cleaned, 1);
+    return page.videos[0]?.audioUrl ?? null;
   } catch {
     return null;
   }
@@ -217,7 +291,12 @@ export async function searchVideosPaginated(
   for (const fb of FALLBACK_VIDEOS) {
     titleMemoryCache.set(fb.id, fb.title);
   }
+
   try {
+    if (pageToken?.startsWith('saavn:')) {
+      const page = Number(pageToken.slice('saavn:'.length)) || 2;
+      return await searchSaavnSongsPage(cleanQuery, page);
+    }
     if (pageToken?.startsWith('piped:')) {
       const token = pageToken.slice('piped:'.length);
       return await Promise.any(PIPED_INSTANCES.map((base) => searchPiped(base, cleanQuery, order, token)));
@@ -226,12 +305,17 @@ export async function searchVideosPaginated(
       const page = Number(pageToken.slice('inv:'.length)) || 2;
       return await Promise.any(INVIDIOUS_INSTANCES.map((base) => searchInvidious(base, cleanQuery, order, page)));
     }
-    return await Promise.any([
-      ...PIPED_INSTANCES.map((base) => searchPiped(base, cleanQuery, order)),
-      ...INVIDIOUS_INSTANCES.map((base) => searchInvidious(base, cleanQuery, order, 1)),
-    ]);
+
+    return await searchSaavnSongsPage(cleanQuery, 1);
   } catch {
-    return { videos: FALLBACK_VIDEOS, nextPageToken: null };
+    try {
+      return await Promise.any([
+        ...PIPED_INSTANCES.map((base) => searchPiped(base, cleanQuery, order)),
+        ...INVIDIOUS_INSTANCES.map((base) => searchInvidious(base, cleanQuery, order, 1)),
+      ]);
+    } catch {
+      return { videos: FALLBACK_VIDEOS, nextPageToken: null };
+    }
   }
 }
 
@@ -252,7 +336,7 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
   }
 
   let songTitle = titleMemoryCache.get(videoId) ?? null;
-  if (!songTitle) {
+  if (!songTitle && !videoId.startsWith('saavn_')) {
     songTitle = await fetchVideoTitleFromOEmbed(videoId);
   }
 
@@ -263,6 +347,8 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
       return saavnStream;
     }
   }
+
+  if (videoId.startsWith('saavn_')) return null;
 
   try {
     const fallbackStream = await Promise.any([
