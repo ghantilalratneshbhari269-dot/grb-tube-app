@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MediaSession } from '@jofr/capacitor-media-session';
 import { createPlayer, type YTPlayer } from '@/lib/ytPlayer';
 import { fetchDirectAudioUrl, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
@@ -9,25 +10,37 @@ const SEEK_SECONDS = 10;
 const PLAYER_WIDTH = 200;
 const PLAYER_HEIGHT = 200;
 
-// 1-second silent WAV to unlock HTML5 Audio immediately on user tap (Android Chrome requirement)
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function setMediaSessionMetadata(item: FeedItem) {
-  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
-  navigator.mediaSession.metadata = new MediaMetadata({
+  const artwork = [
+    { src: thumbnailUrl(item.id), sizes: '480x360', type: 'image/jpeg' },
+    { src: `https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg`, sizes: '1280x720', type: 'image/jpeg' },
+  ];
+
+  if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: item.title,
+      artist: item.channel,
+      album: 'GRB Tube',
+      artwork,
+    });
+  }
+
+  MediaSession.setMetadata({
     title: item.title,
     artist: item.channel,
     album: 'GRB Tube',
-    artwork: [
-      { src: thumbnailUrl(item.id), sizes: '480x360', type: 'image/jpeg' },
-      { src: `https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg`, sizes: '1280x720', type: 'image/jpeg' },
-    ],
-  });
+    artwork,
+  }).catch(() => {});
 }
 
 function setMediaSessionPlaybackState(state: MediaSessionPlaybackState) {
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state;
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.playbackState = state;
+  }
+  MediaSession.setPlaybackState({ playbackState: state }).catch(() => {});
 }
 
 function relatedQueryFor(item: FeedItem): string {
@@ -95,7 +108,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     keepPlayerRendered();
   }, [keepPlayerRendered]);
 
-  // Unlock HTML5 Audio directly inside user gesture so Chrome allows background switch later
   const unlockAudioElement = useCallback(() => {
     const audio = bgAudioRef.current;
     if (!audio || audioUnlockedRef.current) return;
@@ -146,9 +158,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       bgAudioRef.current = null;
       try {
         playerRef.current?.destroy();
-      } catch {
-        // Ignore
-      }
+      } catch {}
       playerRef.current = null;
       playerPromiseRef.current = null;
       hostEl.remove();
@@ -195,6 +205,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
             } catch {}
           }
           setMediaSessionMetadata(current);
+          setMediaSessionPlaybackState('playing');
           audio.play().catch(() => {});
         }
       }
@@ -268,9 +279,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         queueRef.current = [...queueRef.current, ...fresh];
         updateUpNext();
       }
-    } catch {
-      // Ignore
-    } finally {
+    } catch {} finally {
       fetchingRef.current = false;
       setQueueLoading(false);
     }
@@ -302,7 +311,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   const play = useCallback(
     async (item: FeedItem, queue: FeedItem[] = []) => {
-      // Unlock audio right on tap so background audio is permitted by Chrome
       unlockAudioElement();
 
       const requestId = ++requestIdRef.current;
@@ -317,8 +325,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setStatus('loading');
       setIsPlaying(false);
       setMediaSessionMetadata(item);
+      setMediaSessionPlaybackState('playing');
 
-      // Fetch and preload direct audio URL immediately in parallel
       void fetchDirectAudioUrl(item.id).then((url) => {
         if (url) {
           audioUrlCacheRef.current.set(item.id, url);
@@ -330,7 +338,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
               bgAudioRef.current.play().catch(() => {});
               setStatus('ready');
             } else {
-              // Pre-assign src so switching on Home/Power button is instant
               bgAudioRef.current.src = url;
             }
           }
@@ -495,7 +502,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, []);
 
   useEffect(() => {
-    if (!('mediaSession' in navigator)) return;
     const playFromMediaSession = () => {
       if (bgModeRef.current && bgAudioRef.current) {
         bgAudioRef.current.play().catch(() => {});
@@ -510,6 +516,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       }
       playerRef.current?.pauseVideo();
     };
+
     const handlers: [MediaSessionAction, () => void][] = [
       ['play', playFromMediaSession],
       ['pause', pauseFromMediaSession],
@@ -518,16 +525,24 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       ['seekbackward', () => seekBy(-SEEK_SECONDS)],
       ['seekforward', () => seekBy(SEEK_SECONDS)],
     ];
+
     for (const [action, handler] of handlers) {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {}
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.setActionHandler(action, handler);
+        } catch {}
+      }
+      MediaSession.setActionHandler({ action }, handler).catch(() => {});
     }
+
     return () => {
       for (const [action] of handlers) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {}
+        if ('mediaSession' in navigator) {
+          try {
+            navigator.mediaSession.setActionHandler(action, null);
+          } catch {}
+        }
+        MediaSession.setActionHandler({ action }, null).catch(() => {});
       }
     };
   }, [playNext, playPrevious, seekBy]);
