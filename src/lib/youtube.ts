@@ -30,6 +30,7 @@ const PIPED_INSTANCES = [
   'https://pipedapi.reallyaweso.me',
   'https://pipedapi.adminforge.de',
   'https://pipedapi.orangenet.cc',
+  'https://api.piped.yt',
 ];
 
 const INVIDIOUS_INSTANCES = [
@@ -40,6 +41,7 @@ const INVIDIOUS_INSTANCES = [
   'https://invidious.tiekoetter.com',
   'https://invidious.private.coffee',
   'https://invidious.reallyaweso.me',
+  'https://invidious.jing.rocks',
 ];
 
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,20}$/;
@@ -70,7 +72,7 @@ export function sortVideos(videos: FeedItem[], sort: SearchSort = 'relevance'): 
   return copy;
 }
 
-async function fetchJsonWithTimeout(url: string, ms = 6000): Promise<unknown> {
+async function fetchJsonWithTimeout(url: string, ms = 7000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -178,7 +180,7 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
   try {
     return await Promise.any([
       ...PIPED_INSTANCES.map(async (base) => {
-        const data = (await fetchJsonWithTimeout(`${base}/streams/${videoId}`)) as {
+        const data = (await fetchJsonWithTimeout(`${base}/streams/${videoId}`, 8000)) as {
           audioStreams?: Array<{ url?: string; mimeType?: string; bitrate?: number }>;
         };
         const list = (data.audioStreams ?? [])
@@ -189,7 +191,7 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
         return chosen.url;
       }),
       ...INVIDIOUS_INSTANCES.map(async (base) => {
-        const data = (await fetchJsonWithTimeout(`${base}/api/v1/videos/${videoId}`)) as {
+        const data = (await fetchJsonWithTimeout(`${base}/api/v1/videos/${videoId}`, 8000)) as {
           adaptiveFormats?: Array<{ url?: string; type?: string }>;
         };
         const list = (data.adaptiveFormats ?? []).filter(
@@ -197,7 +199,7 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
         );
         const chosen = list.find((f) => (f.type ?? '').includes('audio/mp4')) ?? list[0];
         if (!chosen?.url) throw new Error('No audio');
-        return chosen.url;
+        return `${base}/latest_version?id=${videoId}&itag=140`;
       }),
     ]);
   } catch {
