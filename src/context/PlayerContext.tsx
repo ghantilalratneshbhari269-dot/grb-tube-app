@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MediaSession } from '@jofr/capacitor-media-session';
 import { createPlayer, type YTPlayer } from '@/lib/ytPlayer';
-import { GRB_SERVER_URL, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
+import { fetchStreamLinks, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
 
 const RELATED_THRESHOLD = 3;
@@ -118,9 +118,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const [queueLoading, setQueueLoading] = useState(false);
   const [canSkip, setCanSkip] = useState(false);
 
-  const proxyVideoRef = useRef<HTMLVideoElement | null>(null);
-  const surfaceElRef = useRef<HTMLDivElement | null>(null);
-  const usingProxyVideoRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const usingNativeAudioRef = useRef(false);
   const playerRef = useRef<YTPlayer | null>(null);
   const playerPromiseRef = useRef<Promise<YTPlayer> | null>(null);
   const userPausedRef = useRef(false);
@@ -135,66 +134,18 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const errorHandlerRef = useRef<() => void>(() => undefined);
   const playNextRef = useRef<() => void>(() => undefined);
 
-  const renderSurface = useCallback(() => {
-    const el = surfaceElRef.current;
-    const proxyVideo = proxyVideoRef.current;
-    if (!el) {
-      parkHostInBackground(hostEl);
-      if (proxyVideo && proxyVideo.parentElement && proxyVideo.parentElement !== document.body) {
-        proxyVideo.style.position = 'fixed';
-        proxyVideo.style.width = '1px';
-        proxyVideo.style.height = '1px';
-        proxyVideo.style.opacity = '0.01';
-        proxyVideo.style.pointerEvents = 'none';
-        proxyVideo.style.zIndex = '-1';
-        document.body.appendChild(proxyVideo);
-      }
-      return;
-    }
-
-    el.innerHTML = '';
-    if (usingProxyVideoRef.current && proxyVideo) {
-      parkHostInBackground(hostEl);
-      proxyVideo.style.position = 'relative';
-      proxyVideo.style.width = '100%';
-      proxyVideo.style.height = '100%';
-      proxyVideo.style.opacity = '1';
-      proxyVideo.style.pointerEvents = 'auto';
-      proxyVideo.style.zIndex = '10';
-      el.appendChild(proxyVideo);
-    } else {
-      hostEl.style.position = 'relative';
-      hostEl.style.top = '0';
-      hostEl.style.left = '0';
-      hostEl.style.width = '100%';
-      hostEl.style.height = '100%';
-      hostEl.style.opacity = '1';
-      hostEl.style.pointerEvents = 'auto';
-      hostEl.style.zIndex = '10';
-      el.appendChild(hostEl);
-    }
+  const attachVideoSurface = useCallback((_el: HTMLDivElement | null) => {
+    parkHostInBackground(hostEl);
   }, [hostEl]);
 
-  const attachVideoSurface = useCallback(
-    (el: HTMLDivElement | null) => {
-      surfaceElRef.current = el;
-      renderSurface();
-    },
-    [renderSurface]
-  );
-
   useEffect(() => {
-    const video = document.createElement('video');
-    video.preload = 'auto';
-    video.playsInline = true;
-    video.controls = true;
-    video.setAttribute('playsinline', 'true');
-    video.style.backgroundColor = '#000';
-    video.style.objectFit = 'contain';
-    proxyVideoRef.current = video;
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.setAttribute('playsinline', 'true');
+    audioRef.current = audio;
 
     const onPlay = () => {
-      if (!usingProxyVideoRef.current) return;
+      if (!usingNativeAudioRef.current) return;
       setStatus('ready');
       setIsPlaying(true);
       const current = currentItemRef.current;
@@ -203,10 +154,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     };
 
     const onPause = () => {
-      if (!usingProxyVideoRef.current) return;
+      if (!usingNativeAudioRef.current) return;
       if (document.hidden && !userPausedRef.current) {
+        audio.play().catch(() => {});
         setTimeout(() => {
-          video.play().catch(() => {});
+          if (!userPausedRef.current) audio.play().catch(() => {});
         }, 120);
         return;
       }
@@ -216,7 +168,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     };
 
     const onEnded = () => {
-      if (!usingProxyVideoRef.current) return;
+      if (!usingNativeAudioRef.current) return;
       setStatus('ready');
       setIsPlaying(false);
       setSafePlaybackState('paused');
@@ -224,46 +176,49 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     };
 
     const onTimeUpdate = () => {
-      if (!usingProxyVideoRef.current) return;
-      updateSafePosition(video.duration, video.currentTime);
+      if (!usingNativeAudioRef.current) return;
+      updateSafePosition(audio.duration, audio.currentTime);
     };
 
-    const onError = () => {
-      if (!usingProxyVideoRef.current) return;
-      const current = currentItemRef.current;
-      if (current) failedRef.current.add(current.id);
-      setStatus('error');
-      setIsPlaying(false);
-      setSafePlaybackState('none');
+    const onVisibilityChange = () => {
+      if (document.hidden && !userPausedRef.current) {
+        if (usingNativeAudioRef.current && audio.src && audio.paused) {
+          audio.play().catch(() => {});
+        } else if (!usingNativeAudioRef.current && playerRef.current) {
+          try {
+            playerRef.current.playVideo();
+          } catch {}
+        }
+      }
     };
 
-    video.addEventListener('play', onPlay);
-    video.addEventListener('pause', onPause);
-    video.addEventListener('ended', onEnded);
-    video.addEventListener('timeupdate', onTimeUpdate);
-    video.addEventListener('error', onError);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('ended', onEnded);
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      video.pause();
-      video.src = '';
-      video.removeEventListener('play', onPlay);
-      video.removeEventListener('pause', onPause);
-      video.removeEventListener('ended', onEnded);
-      video.removeEventListener('timeupdate', onTimeUpdate);
-      video.removeEventListener('error', onError);
-      proxyVideoRef.current = null;
+      audio.pause();
+      audio.src = '';
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      audioRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     const timer = setInterval(() => {
-      if (usingProxyVideoRef.current) {
-        const video = proxyVideoRef.current;
-        if (video && !userPausedRef.current) {
-          if (document.hidden && video.paused && video.src) {
-            video.play().catch(() => {});
+      if (usingNativeAudioRef.current) {
+        const audio = audioRef.current;
+        if (audio && !userPausedRef.current) {
+          if (document.hidden && audio.paused && audio.src) {
+            audio.play().catch(() => {});
           }
-          updateSafePosition(video.duration, video.currentTime);
+          updateSafePosition(audio.duration, audio.currentTime);
         }
         return;
       }
@@ -276,7 +231,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           updateSafePosition(playerRef.current.getDuration(), playerRef.current.getCurrentTime());
         } catch {}
       }
-    }, 1000);
+    }, 500);
 
     return () => {
       clearInterval(timer);
@@ -335,26 +290,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     }
   }, [updateUpNext]);
 
-  const startProxyVideo = useCallback(
-    async (item: FeedItem) => {
-      const video = proxyVideoRef.current;
-      if (!video) {
-        setStatus('error');
-        return;
-      }
-      try {
-        playerRef.current?.stopVideo();
-      } catch {}
-      usingProxyVideoRef.current = true;
-      renderSurface();
-      video.src = `${GRB_SERVER_URL}/video/${encodeURIComponent(item.id)}`;
-      try {
-        await video.play();
-      } catch {}
-    },
-    [renderSurface]
-  );
-
   const ensurePlayerReady = useCallback((): Promise<YTPlayer> => {
     if (playerRef.current) return Promise.resolve(playerRef.current);
     if (playerPromiseRef.current) return playerPromiseRef.current;
@@ -379,6 +314,32 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     return playerPromiseRef.current;
   }, [hostEl]);
 
+  const playWithYtFallback = useCallback(
+    async (item: FeedItem, requestId: number) => {
+      usingNativeAudioRef.current = false;
+      const readyPlayer = playerRef.current;
+      if (readyPlayer) {
+        try {
+          readyPlayer.loadVideoById(item.id);
+          readyPlayer.playVideo();
+          return;
+        } catch {
+          playerRef.current = null;
+        }
+      }
+
+      try {
+        const player = await ensurePlayerReady();
+        if (requestId !== requestIdRef.current) return;
+        player.loadVideoById(item.id);
+        player.playVideo();
+      } catch {
+        if (requestId === requestIdRef.current) setStatus('error');
+      }
+    },
+    [ensurePlayerReady]
+  );
+
   const play = useCallback(
     async (item: FeedItem, queue: FeedItem[] = []) => {
       userPausedRef.current = false;
@@ -399,27 +360,36 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setSafeMediaMetadata(item);
       setSafePlaybackState('playing');
 
-      usingProxyVideoRef.current = false;
-      if (proxyVideoRef.current) {
-        proxyVideoRef.current.pause();
-        proxyVideoRef.current.removeAttribute('src');
+      try {
+        playerRef.current?.stopVideo();
+      } catch {}
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
       }
-      renderSurface();
 
       void ensureRelated();
 
-      try {
-        const player = await ensurePlayerReady();
-        if (requestId !== requestIdRef.current) return;
-        player.loadVideoById(item.id);
-        player.playVideo();
-      } catch {
-        if (requestId === requestIdRef.current) {
-          await startProxyVideo(item);
+      // Fetch direct server audio first so lock-screen / power button playback never stops
+      const links = item.audioUrl
+        ? { audioUrl: item.audioUrl, videoUrl: null }
+        : await fetchStreamLinks(item.id);
+      if (requestId !== requestIdRef.current) return;
+
+      if (links.audioUrl && audioRef.current) {
+        try {
+          usingNativeAudioRef.current = true;
+          audioRef.current.src = links.audioUrl;
+          await audioRef.current.play();
+          return;
+        } catch {
+          usingNativeAudioRef.current = false;
         }
       }
+
+      await playWithYtFallback(item, requestId);
     },
-    [ensurePlayerReady, ensureRelated, renderSurface, startProxyVideo, updateUpNext]
+    [ensureRelated, playWithYtFallback, updateUpNext]
   );
 
   useEffect(() => {
@@ -451,9 +421,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       void play(queue[index - 1], queue);
       return;
     }
-    if (usingProxyVideoRef.current && proxyVideoRef.current) {
-      proxyVideoRef.current.currentTime = 0;
-      proxyVideoRef.current.play().catch(() => {});
+    if (usingNativeAudioRef.current && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play().catch(() => {});
       return;
     }
     const player = playerRef.current;
@@ -471,7 +441,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   useEffect(() => {
     stateHandlerRef.current = (state: number) => {
-      if (usingProxyVideoRef.current) return;
+      if (usingNativeAudioRef.current) return;
       if (state === 1) {
         setStatus('ready');
         setIsPlaying(true);
@@ -480,9 +450,12 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         setSafePlaybackState('playing');
       } else if (state === 2) {
         if (document.hidden && !userPausedRef.current) {
+          try {
+            playerRef.current?.playVideo();
+          } catch {}
           setTimeout(() => {
             try {
-              playerRef.current?.playVideo();
+              if (!userPausedRef.current) playerRef.current?.playVideo();
             } catch {}
           }, 120);
           return;
@@ -505,22 +478,24 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   useEffect(() => {
     errorHandlerRef.current = () => {
-      if (usingProxyVideoRef.current) return;
+      if (usingNativeAudioRef.current) return;
       const current = currentItemRef.current;
-      if (current) {
-        void startProxyVideo(current);
-      }
+      if (current) failedRef.current.add(current.id);
+      updateUpNext();
+      setStatus('error');
+      setIsPlaying(false);
+      setSafePlaybackState('none');
     };
-  }, [startProxyVideo]);
+  }, [updateUpNext]);
 
   const togglePlayPause = useCallback(() => {
-    if (usingProxyVideoRef.current && proxyVideoRef.current) {
-      if (!proxyVideoRef.current.paused) {
+    if (usingNativeAudioRef.current && audioRef.current) {
+      if (!audioRef.current.paused) {
         userPausedRef.current = true;
-        proxyVideoRef.current.pause();
+        audioRef.current.pause();
       } else {
         userPausedRef.current = false;
-        proxyVideoRef.current.play().catch(() => {});
+        audioRef.current.play().catch(() => {});
       }
       return;
     }
@@ -538,10 +513,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, []);
 
   const seekBy = useCallback((seconds: number) => {
-    if (usingProxyVideoRef.current && proxyVideoRef.current) {
-      const nextTime = Math.max(0, proxyVideoRef.current.currentTime + seconds);
-      proxyVideoRef.current.currentTime = Number.isFinite(proxyVideoRef.current.duration)
-        ? Math.min(proxyVideoRef.current.duration, nextTime)
+    if (usingNativeAudioRef.current && audioRef.current) {
+      const nextTime = Math.max(0, audioRef.current.currentTime + seconds);
+      audioRef.current.currentTime = Number.isFinite(audioRef.current.duration)
+        ? Math.min(audioRef.current.duration, nextTime)
         : nextTime;
       return;
     }
@@ -559,8 +534,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         'play',
         () => {
           userPausedRef.current = false;
-          if (usingProxyVideoRef.current && proxyVideoRef.current) {
-            proxyVideoRef.current.play().catch(() => {});
+          if (usingNativeAudioRef.current && audioRef.current) {
+            audioRef.current.play().catch(() => {});
           } else {
             playerRef.current?.playVideo();
           }
@@ -570,8 +545,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         'pause',
         () => {
           userPausedRef.current = true;
-          if (usingProxyVideoRef.current && proxyVideoRef.current) {
-            proxyVideoRef.current.pause();
+          if (usingNativeAudioRef.current && audioRef.current) {
+            audioRef.current.pause();
           } else {
             playerRef.current?.pauseVideo();
           }
@@ -610,7 +585,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   const close = useCallback(() => {
     userPausedRef.current = true;
-    usingProxyVideoRef.current = false;
+    usingNativeAudioRef.current = false;
     requestIdRef.current++;
     queueRef.current = [];
     currentItemRef.current = null;
@@ -622,9 +597,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     setStatus('idle');
     setIsPlaying(false);
     setCanSkip(false);
-    if (proxyVideoRef.current) {
-      proxyVideoRef.current.pause();
-      proxyVideoRef.current.removeAttribute('src');
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute('src');
     }
     try { playerRef.current?.stopVideo(); } catch {}
   }, []);
