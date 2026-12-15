@@ -54,26 +54,36 @@ export default function FullscreenPlayer({
     return () => attachVideoSurface(null);
   }, [surfaceEl, videoMode, attachVideoSurface]);
 
-  // Pause background audio when embedded video iframe is visible so audio doesn't double-play
   useEffect(() => {
     if (videoMode && isPlaying) {
       onToggle();
     }
   }, [videoMode, track.id]);
 
-  // When power button is pressed (screen locks / app hides) in video mode,
-  // automatically switch to background audio so music keeps playing without touching notification bar
   useEffect(() => {
-    const handleVisibility = () => {
-      if (document.hidden && videoModeRef.current) {
+    const switchToBackgroundAudio = () => {
+      if (videoModeRef.current) {
         setVideoMode(false);
         if (!isPlayingRef.current) {
           onToggleRef.current();
         }
+      } else if (!isPlayingRef.current) {
+        onToggleRef.current();
       }
     };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        switchToBackgroundAudio();
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('grb-power-lock', switchToBackgroundAudio);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('grb-power-lock', switchToBackgroundAudio);
+    };
   }, []);
 
   const isError = status === 'error';
