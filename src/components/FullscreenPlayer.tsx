@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, ListMusic, Pause, Play, SkipBack, SkipForward, Tv, Music } from 'lucide-react';
 import type { PlayerTrack, FeedItem } from '@/lib/youtube';
 
@@ -33,18 +33,48 @@ export default function FullscreenPlayer({
 }: FullscreenPlayerProps) {
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null);
   const [videoMode, setVideoMode] = useState(true);
+  const videoModeRef = useRef(videoMode);
+  const isPlayingRef = useRef(isPlaying);
+  const onToggleRef = useRef(onToggle);
+
+  useEffect(() => {
+    videoModeRef.current = videoMode;
+  }, [videoMode]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    onToggleRef.current = onToggle;
+  }, [onToggle]);
 
   useEffect(() => {
     attachVideoSurface(videoMode ? null : surfaceEl);
     return () => attachVideoSurface(null);
   }, [surfaceEl, videoMode, attachVideoSurface]);
 
-  // Pause background audio when embedded video iframe is active so audio doesn't double-play
+  // Pause background audio when embedded video iframe is visible so audio doesn't double-play
   useEffect(() => {
     if (videoMode && isPlaying) {
       onToggle();
     }
   }, [videoMode, track.id]);
+
+  // When power button is pressed (screen locks / app hides) in video mode,
+  // automatically switch to background audio so music keeps playing without touching notification bar
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden && videoModeRef.current) {
+        setVideoMode(false);
+        if (!isPlayingRef.current) {
+          onToggleRef.current();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
 
   const isError = status === 'error';
   const isLoading = status === 'loading';
@@ -219,4 +249,3 @@ export default function FullscreenPlayer({
     </div>
   );
 }
-
