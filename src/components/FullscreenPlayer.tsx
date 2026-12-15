@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Loader2, ListMusic, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { ChevronDown, Loader2, ListMusic, Pause, Play, SkipBack, SkipForward, Tv, Music } from 'lucide-react';
 import type { PlayerTrack, FeedItem } from '@/lib/youtube';
 
 interface FullscreenPlayerProps {
@@ -32,18 +32,26 @@ export default function FullscreenPlayer({
   attachVideoSurface,
 }: FullscreenPlayerProps) {
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null);
+  const [videoMode, setVideoMode] = useState(true);
 
   useEffect(() => {
-    attachVideoSurface(surfaceEl);
+    attachVideoSurface(videoMode ? null : surfaceEl);
     return () => attachVideoSurface(null);
-  }, [surfaceEl, attachVideoSurface]);
+  }, [surfaceEl, videoMode, attachVideoSurface]);
+
+  // Pause background audio when embedded video iframe is active so audio doesn't double-play
+  useEffect(() => {
+    if (videoMode && isPlaying) {
+      onToggle();
+    }
+  }, [videoMode, track.id]);
 
   const isError = status === 'error';
   const isLoading = status === 'loading';
 
   return (
     <div role="dialog" aria-modal="true" aria-label="GRB Tube Player" className="fixed inset-0 z-[60] flex flex-col bg-black">
-      <header className="flex items-center justify-between gap-3 px-3 py-3">
+      <header className="flex items-center justify-between gap-2 px-3 py-2.5">
         <button
           type="button"
           onClick={onMinimize}
@@ -52,46 +60,83 @@ export default function FullscreenPlayer({
         >
           <ChevronDown className="h-6 w-6" />
         </button>
-        <p className="text-xs font-bold text-zinc-300">GRB Tube • अभी चल रहा है</p>
+
+        <div className="flex items-center gap-1 rounded-full border border-[#2a2a2a] bg-[#141414] p-0.5">
+          <button
+            type="button"
+            onClick={() => setVideoMode(true)}
+            className={`flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+              videoMode ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Tv className="h-3 w-3" /> वीडियो
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setVideoMode(false);
+              if (!isPlaying) onToggle();
+            }}
+            className={`flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+              !videoMode ? 'bg-cyan-400 text-black' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Music className="h-3 w-3" /> ऑडियो
+          </button>
+        </div>
+
         <span className="w-10" aria-hidden="true" />
       </header>
 
       <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-black">
-        <img
-          src={track.thumbnail || `https://i.ytimg.com/vi/${track.id ?? ''}/hqdefault.jpg`}
-          alt={track.title}
-          className={`h-full w-full object-cover transition-opacity duration-300 ${isError ? 'opacity-30' : 'opacity-90'}`}
-        />
+        {videoMode && track.id ? (
+          <iframe
+            key={track.id}
+            src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(track.id)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&controls=1`}
+            title={track.title}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            className="h-full w-full border-0 bg-black"
+          />
+        ) : (
+          <>
+            <img
+              src={track.thumbnail || `https://i.ytimg.com/vi/${track.id ?? ''}/hqdefault.jpg`}
+              alt={track.title}
+              className={`h-full w-full object-cover transition-opacity duration-300 ${isError ? 'opacity-30' : 'opacity-90'}`}
+            />
 
-        <div ref={setSurfaceEl} className="absolute inset-0 z-10 h-full w-full" />
+            <div ref={setSurfaceEl} className="absolute inset-0 z-10 h-full w-full" />
 
-        {isError && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/75 px-4 text-center">
-            <p className="text-xs font-semibold text-zinc-200">यह गाना अभी लोड नहीं हो पाया</p>
-            <button
-              type="button"
-              onClick={onNext}
-              className="rounded-full bg-cyan-400 px-4 py-1.5 text-[11px] font-bold text-black transition active:scale-95"
-            >
-              अगला गाना चलाएँ
-            </button>
-          </div>
-        )}
+            {isError && (
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/75 px-4 text-center">
+                <p className="text-xs font-semibold text-zinc-200">यह गाना अभी लोड नहीं हो पाया</p>
+                <button
+                  type="button"
+                  onClick={onNext}
+                  className="rounded-full bg-cyan-400 px-4 py-1.5 text-[11px] font-bold text-black transition active:scale-95"
+                >
+                  अगला गाना चलाएँ
+                </button>
+              </div>
+            )}
 
-        {isLoading && !isError && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/55">
-            <Loader2 className="h-8 w-8 animate-spin text-cyan-300" />
-            <p className="text-[11px] text-zinc-200">वीडियो और ऑडियो लोड हो रहा है...</p>
-          </div>
+            {isLoading && !isError && (
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/55">
+                <Loader2 className="h-8 w-8 animate-spin text-cyan-300" />
+                <p className="text-[11px] text-zinc-200">ऑडियो लोड हो रहा है...</p>
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      <div className="space-y-1 px-4 pt-4">
+      <div className="space-y-1 px-4 pt-3">
         <p className="line-clamp-2 text-sm font-bold leading-snug text-white">{track.title}</p>
         <p className="truncate text-xs text-zinc-400">{track.channel}</p>
       </div>
 
-      <div className="flex items-center justify-center gap-8 py-4">
+      <div className="flex items-center justify-center gap-8 py-3">
         <button
           type="button"
           onClick={onPrevious}
@@ -103,16 +148,23 @@ export default function FullscreenPlayer({
         </button>
         <button
           type="button"
-          onClick={onToggle}
+          onClick={() => {
+            if (videoMode) {
+              setVideoMode(false);
+              if (!isPlaying) onToggle();
+            } else {
+              onToggle();
+            }
+          }}
           aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-black shadow-lg transition hover:scale-105 active:scale-95"
+          className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-black shadow-lg transition hover:scale-105 active:scale-95"
         >
-          {isLoading ? (
-            <Loader2 className="h-8 w-8 animate-spin" />
-          ) : isPlaying ? (
-            <Pause className="h-8 w-8 fill-black" />
+          {isLoading && !videoMode ? (
+            <Loader2 className="h-7 w-7 animate-spin" />
+          ) : isPlaying && !videoMode ? (
+            <Pause className="h-7 w-7 fill-black" />
           ) : (
-            <Play className="ml-1 h-8 w-8 fill-black" />
+            <Play className="ml-1 h-7 w-7 fill-black" />
           )}
         </button>
         <button
@@ -167,3 +219,4 @@ export default function FullscreenPlayer({
     </div>
   );
 }
+
