@@ -8,6 +8,7 @@ export interface FeedItem {
   duration?: number;
   views?: number;
   uploaded?: number;
+  audioUrl?: string;
 }
 
 export interface PlayerTrack {
@@ -22,29 +23,28 @@ export interface SearchPage {
   nextPageToken: string | null;
 }
 
+const SAAVN_API_INSTANCES = [
+  'https://saavn.dev/api',
+  'https://jiosaavn-api-privatecvc2.vercel.app',
+  'https://saavn.me',
+];
+
 const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
   'https://api.piped.private.coffee',
   'https://pipedapi.ducks.party',
-  'https://pipedapi.leptons.xyz',
-  'https://pipedapi.reallyaweso.me',
   'https://pipedapi.adminforge.de',
-  'https://pipedapi.orangenet.cc',
-  'https://api.piped.yt',
 ];
 
 const INVIDIOUS_INSTANCES = [
   'https://inv.nadeko.net',
   'https://invidious.nerdvpn.de',
-  'https://yt.chocolatemoo53.com',
-  'https://invidious.materialio.us',
   'https://invidious.tiekoetter.com',
-  'https://invidious.private.coffee',
-  'https://invidious.reallyaweso.me',
-  'https://invidious.jing.rocks',
 ];
 
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,20}$/;
+const audioUrlMemoryCache = new Map<string, string>();
+const titleMemoryCache = new Map<string, string>();
 
 const FALLBACK_VIDEOS: FeedItem[] = [
   { id: 'c1y0X86w3c4', title: 'सड़िया — पवन सिंह, शिवानी सिंह', channel: 'Aadishakti Films', thumbnail: 'https://i.ytimg.com/vi/c1y0X86w3c4/hqdefault.jpg' },
@@ -84,6 +84,69 @@ async function fetchJsonWithTimeout(url: string, ms = 7000): Promise<unknown> {
   }
 }
 
+function cleanSongQuery(rawTitle: string): string {
+  return rawTitle
+    .split('|')[0]
+    .replace(/\(.*?\)|\[.*?\]/g, '')
+    .replace(/official\s*(video|audio|song|mv)|latest\s*bhojpuri\s*song|new\s*bhojpuri\s*song|2025|2026|hd|4k/gi, '')
+    .replace(/[#@].*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function searchSaavnAudioUrl(songQuery: string): Promise<string | null> {
+  const cleaned = cleanSongQuery(songQuery);
+  if (!cleaned) return null;
+
+  try {
+    return await Promise.any(
+      SAAVN_API_INSTANCES.map(async (base) => {
+        const res = (await fetchJsonWithTimeout(
+          `${base}/search/songs?query=${encodeURIComponent(cleaned)}&limit=3`,
+          6500
+        )) as {
+          data?: {
+            results?: Array<{
+              downloadUrl?: Array<{ url?: string; link?: string; quality?: string }>;
+            }>;
+          };
+        };
+
+        const results = res?.data?.results ?? [];
+        for (const song of results) {
+          const urls = song.downloadUrl ?? [];
+          const best =
+            urls.find((u) => u.quality === '320kbps') ??
+            urls.find((u) => u.quality === '160kbps') ??
+            urls[urls.length - 1];
+          const link = best?.url ?? best?.link;
+          if (typeof link === 'string' && link.startsWith('http')) {
+            return link.replace(/^http:\/\//i, 'https://');
+          }
+        }
+        throw new Error('No Saavn stream');
+      })
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function fetchVideoTitleFromOEmbed(videoId: string): Promise<string | null> {
+  if (titleMemoryCache.has(videoId)) return titleMemoryCache.get(videoId) ?? null;
+  try {
+    const data = (await fetchJsonWithTimeout(
+      `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&format=json`,
+      5000
+    )) as { title?: string };
+    if (typeof data?.title === 'string' && data.title.trim()) {
+      titleMemoryCache.set(videoId, data.title.trim());
+      return data.title.trim();
+    }
+  } catch {}
+  return null;
+}
+
 async function searchPiped(base: string, query: string, order: string, pageToken?: string): Promise<SearchPage> {
   const sort = order === 'date' ? 'date' : order === 'viewCount' ? 'views' : 'relevance';
   const url = pageToken
@@ -97,9 +160,11 @@ async function searchPiped(base: string, query: string, order: string, pageToken
     if (!itemUrl.startsWith('/watch?v=')) continue;
     const id = itemUrl.slice('/watch?v='.length);
     if (!VIDEO_ID_PATTERN.test(id)) continue;
+    const title = typeof item.title === 'string' ? item.title : '';
+    if (title) titleMemoryCache.set(id, title);
     videos.push({
       id,
-      title: typeof item.title === 'string' ? item.title : '',
+      title,
       channel: typeof item.uploaderName === 'string' ? item.uploaderName : '',
       thumbnail: thumbnailUrl(id),
       duration: typeof item.duration === 'number' ? item.duration : 0,
@@ -124,9 +189,11 @@ async function searchInvidious(base: string, query: string, order: string, page 
     if (item.type !== 'video') continue;
     const id = typeof item.videoId === 'string' ? item.videoId : '';
     if (!VIDEO_ID_PATTERN.test(id)) continue;
+    const title = typeof item.title === 'string' ? item.title : '';
+    if (title) titleMemoryCache.set(id, title);
     videos.push({
       id,
-      title: typeof item.title === 'string' ? item.title : '',
+      title,
       channel: typeof item.author === 'string' ? item.author : '',
       thumbnail: thumbnailUrl(id),
       duration: typeof item.lengthSeconds === 'number' ? item.lengthSeconds : 0,
@@ -147,6 +214,9 @@ export async function searchVideosPaginated(
   pageToken?: string | null
 ): Promise<SearchPage> {
   const cleanQuery = query.trim() || 'Bhojpuri hit songs';
+  for (const fb of FALLBACK_VIDEOS) {
+    titleMemoryCache.set(fb.id, fb.title);
+  }
   try {
     if (pageToken?.startsWith('piped:')) {
       const token = pageToken.slice('piped:'.length);
@@ -177,10 +247,27 @@ export async function searchVideos(
 
 export async function fetchDirectAudioUrl(videoId: string): Promise<string | null> {
   if (!VIDEO_ID_PATTERN.test(videoId)) return null;
+  if (audioUrlMemoryCache.has(videoId)) {
+    return audioUrlMemoryCache.get(videoId) ?? null;
+  }
+
+  let songTitle = titleMemoryCache.get(videoId) ?? null;
+  if (!songTitle) {
+    songTitle = await fetchVideoTitleFromOEmbed(videoId);
+  }
+
+  if (songTitle) {
+    const saavnStream = await searchSaavnAudioUrl(songTitle);
+    if (saavnStream) {
+      audioUrlMemoryCache.set(videoId, saavnStream);
+      return saavnStream;
+    }
+  }
+
   try {
-    return await Promise.any([
+    const fallbackStream = await Promise.any([
       ...PIPED_INSTANCES.map(async (base) => {
-        const data = (await fetchJsonWithTimeout(`${base}/streams/${videoId}`, 8000)) as {
+        const data = (await fetchJsonWithTimeout(`${base}/streams/${videoId}`, 6000)) as {
           audioStreams?: Array<{ url?: string; mimeType?: string; bitrate?: number }>;
         };
         const list = (data.audioStreams ?? [])
@@ -191,7 +278,7 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
         return chosen.url;
       }),
       ...INVIDIOUS_INSTANCES.map(async (base) => {
-        const data = (await fetchJsonWithTimeout(`${base}/api/v1/videos/${videoId}`, 8000)) as {
+        const data = (await fetchJsonWithTimeout(`${base}/api/v1/videos/${videoId}`, 6000)) as {
           adaptiveFormats?: Array<{ url?: string; type?: string }>;
         };
         const list = (data.adaptiveFormats ?? []).filter(
@@ -202,7 +289,11 @@ export async function fetchDirectAudioUrl(videoId: string): Promise<string | nul
         return `${base}/latest_version?id=${videoId}&itag=140`;
       }),
     ]);
-  } catch {
-    return null;
-  }
+    if (fallbackStream) {
+      audioUrlMemoryCache.set(videoId, fallbackStream);
+      return fallbackStream;
+    }
+  } catch {}
+
+  return null;
 }
