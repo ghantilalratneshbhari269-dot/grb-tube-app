@@ -42,7 +42,7 @@ export default function FullscreenPlayer({
   const isLoading = status === 'loading';
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Music player" className="fixed inset-0 z-[60] flex flex-col bg-black">
+    <div role="dialog" aria-modal="true" aria-label="GRB Tube Player" className="fixed inset-0 z-[60] flex flex-col bg-black">
       <header className="flex items-center justify-between gap-3 px-3 py-3">
         <button
           type="button"
@@ -52,45 +52,36 @@ export default function FullscreenPlayer({
         >
           <ChevronDown className="h-6 w-6" />
         </button>
-        <p className="text-xs font-bold text-zinc-300">अभी चल रहा है</p>
+        <p className="text-xs font-bold text-zinc-300">GRB Tube • अभी चल रहा है</p>
         <span className="w-10" aria-hidden="true" />
       </header>
 
-      <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-zinc-950">
-        <div ref={setSurfaceEl} className="hidden" />
+      <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-black">
         <img
           src={track.thumbnail || `https://i.ytimg.com/vi/${track.id ?? ''}/hqdefault.jpg`}
           alt={track.title}
-          className={`h-full w-full object-cover transition-opacity duration-300 ${isError ? 'opacity-30' : 'opacity-95'}`}
+          className={`h-full w-full object-cover transition-opacity duration-300 ${isError ? 'opacity-30' : 'opacity-90'}`}
         />
 
-        {!isError && (
-          <button
-            type="button"
-            onClick={() => window.open(`https://www.youtube.com/watch?v=${track.id ?? ''}`, '_blank')}
-            className="absolute bottom-2.5 right-2.5 rounded-full bg-black/75 px-3 py-1 text-[10px] font-bold text-white backdrop-blur-sm transition hover:bg-red-600 active:scale-95"
-          >
-            YouTube वीडियो देखें
-          </button>
-        )}
+        <div ref={setSurfaceEl} className="absolute inset-0 z-10 h-full w-full" />
 
         {isError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60">
-            <p className="rounded bg-black/80 px-3 py-1.5 text-[11px] text-zinc-200">यह गाना सीधे MP3 में नहीं मिला</p>
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/75 px-4 text-center">
+            <p className="text-xs font-semibold text-zinc-200">यह गाना अभी लोड नहीं हो पाया</p>
             <button
               type="button"
-              onClick={() => window.open(`https://www.youtube.com/watch?v=${track.id ?? ''}`, '_blank')}
-              className="rounded-full bg-red-600 px-4 py-1.5 text-[11px] font-bold text-white transition hover:bg-red-700 active:scale-95"
+              onClick={onNext}
+              className="rounded-full bg-cyan-400 px-4 py-1.5 text-[11px] font-bold text-black transition active:scale-95"
             >
-              YouTube पर देखें
+              अगला गाना चलाएँ
             </button>
           </div>
         )}
 
         {isLoading && !isError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/50">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/55">
             <Loader2 className="h-8 w-8 animate-spin text-cyan-300" />
-            <p className="text-[11px] text-zinc-200">गाना लोड हो रहा है...</p>
+            <p className="text-[11px] text-zinc-200">वीडियो और ऑडियो लोड हो रहा है...</p>
           </div>
         )}
       </div>
