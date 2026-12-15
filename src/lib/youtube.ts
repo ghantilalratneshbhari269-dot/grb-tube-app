@@ -56,6 +56,15 @@ const FALLBACK_VIDEOS: FeedItem[] = [
   { id: 'e_k1K8v7y_8', title: 'टूट जाई पलंग राजा जी — खेसारी लाल यादव', channel: 'PBR MUSIC', thumbnail: 'https://i.ytimg.com/vi/e_k1K8v7y_8/hqdefault.jpg' },
 ];
 
+const SCROLL_VARIATIONS = [
+  'new hit songs 2026',
+  'latest dj remix song',
+  'superhit video song',
+  'trending music 2026',
+  'nonstop dj songs',
+  'viral video song',
+];
+
 export function thumbnailUrl(id: string): string {
   return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 }
@@ -71,7 +80,7 @@ export function sortVideos(videos: FeedItem[], sort: SearchSort = 'relevance'): 
   return copy;
 }
 
-async function fetchJsonWithTimeout(url: string, ms = 7000): Promise<unknown> {
+async function fetchJsonWithTimeout(url: string, ms = 12000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -83,12 +92,50 @@ async function fetchJsonWithTimeout(url: string, ms = 7000): Promise<unknown> {
   }
 }
 
+async function searchGrbServer(query: string, order: SearchSort, pageNum = 1): Promise<SearchPage> {
+  const suffix =
+    pageNum > 1
+      ? ` ${SCROLL_VARIATIONS[(pageNum - 2) % SCROLL_VARIATIONS.length]}`
+      : order === 'date'
+      ? ' new latest 2026'
+      : order === 'viewCount'
+      ? ' superhit most viewed'
+      : '';
+  const searchQuery = `${query}${suffix}`.trim();
+  const limit = pageNum === 1 ? 50 : 40;
+  const url = `${GRB_SERVER_URL}/search?q=${encodeURIComponent(searchQuery)}&limit=${limit}`;
+
+  const data = (await fetchJsonWithTimeout(url, 45000)) as { videos?: Array<Record<string, unknown>> };
+  if (!Array.isArray(data.videos)) throw new Error('Invalid GRB server search');
+
+  const videos: FeedItem[] = [];
+  for (const item of data.videos) {
+    const id = typeof item.id === 'string' ? item.id : '';
+    if (!VIDEO_ID_PATTERN.test(id)) continue;
+    videos.push({
+      id,
+      title: typeof item.title === 'string' ? item.title : 'GRB Song',
+      channel: typeof item.channel === 'string' ? item.channel : 'GRB Music',
+      thumbnail: thumbnailUrl(id),
+      duration: typeof item.duration === 'number' ? item.duration : 0,
+      views: typeof item.views === 'number' ? item.views : 0,
+      uploaded: typeof item.uploaded === 'number' ? item.uploaded : 0,
+    });
+  }
+
+  if (videos.length === 0) throw new Error('Empty GRB search');
+  return {
+    videos: sortVideos(videos, order),
+    nextPageToken: `grb:${pageNum + 1}`,
+  };
+}
+
 async function searchPiped(base: string, query: string, order: string, pageToken?: string): Promise<SearchPage> {
   const sort = order === 'date' ? 'date' : order === 'viewCount' ? 'views' : 'relevance';
   const url = pageToken
     ? (pageToken.startsWith('http') ? pageToken : `${base}${pageToken.startsWith('/') ? '' : '/search?'}${pageToken}`)
     : `${base}/search?q=${encodeURIComponent(query)}&filter=videos&sort=${sort}`;
-  const data = (await fetchJsonWithTimeout(url)) as { items?: Array<Record<string, unknown>>; nextpage?: string };
+  const data = (await fetchJsonWithTimeout(url, 7000)) as { items?: Array<Record<string, unknown>>; nextpage?: string };
   if (!Array.isArray(data.items)) throw new Error('Invalid Piped');
   const videos: FeedItem[] = [];
   for (const item of data.items) {
@@ -116,7 +163,7 @@ async function searchPiped(base: string, query: string, order: string, pageToken
 async function searchInvidious(base: string, query: string, order: string, page = 1): Promise<SearchPage> {
   const sortBy = order === 'date' ? 'date' : 'relevance';
   const url = `${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video&page=${page}&sort_by=${sortBy}`;
-  const data = await fetchJsonWithTimeout(url);
+  const data = await fetchJsonWithTimeout(url, 7000);
   if (!Array.isArray(data)) throw new Error('Invalid Invidious');
   const videos: FeedItem[] = [];
   for (const item of data as Array<Record<string, unknown>>) {
@@ -145,7 +192,17 @@ export async function searchVideosPaginated(
   order: SearchSort = 'relevance',
   pageToken?: string | null
 ): Promise<SearchPage> {
-  const cleanQuery = query.trim() || 'Bhojpuri hit songs';
+  const cleanQuery = query.trim() || 'Bhojpuri new hit songs 2026';
+  try {
+    if (pageToken?.startsWith('grb:')) {
+      const pageNum = Number(pageToken.slice('grb:'.length)) || 2;
+      return await searchGrbServer(cleanQuery, order, pageNum);
+    }
+    if (!pageToken) {
+      return await searchGrbServer(cleanQuery, order, 1);
+    }
+  } catch {}
+
   try {
     if (pageToken?.startsWith('piped:')) {
       const token = pageToken.slice('piped:'.length);
