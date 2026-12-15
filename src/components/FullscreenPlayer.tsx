@@ -33,17 +33,16 @@ export default function FullscreenPlayer({
 }: FullscreenPlayerProps) {
   const [surfaceEl, setSurfaceEl] = useState<HTMLDivElement | null>(null);
 
-  // Hand the shared player's video frame to this surface while expanded.
   useEffect(() => {
     attachVideoSurface(surfaceEl);
     return () => attachVideoSurface(null);
   }, [surfaceEl, attachVideoSurface]);
 
   const isError = status === 'error';
-  const isLoading = status === 'loading' || (isError ? false : !isPlaying && status !== 'ready');
+  const isLoading = status === 'loading';
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Video player" className="fixed inset-0 z-[60] flex flex-col bg-black">
+    <div role="dialog" aria-modal="true" aria-label="Music player" className="fixed inset-0 z-[60] flex flex-col bg-black">
       <header className="flex items-center justify-between gap-3 px-3 py-3">
         <button
           type="button"
@@ -57,31 +56,41 @@ export default function FullscreenPlayer({
         <span className="w-10" aria-hidden="true" />
       </header>
 
-      <div className="relative flex aspect-video w-full items-center justify-center bg-black">
-        {!isError && <div ref={setSurfaceEl} className="h-full w-full" />}
+      <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-zinc-950">
+        <div ref={setSurfaceEl} className="hidden" />
+        <img
+          src={track.thumbnail || `https://i.ytimg.com/vi/${track.id ?? ''}/hqdefault.jpg`}
+          alt={track.title}
+          className={`h-full w-full object-cover transition-opacity duration-300 ${isError ? 'opacity-30' : 'opacity-95'}`}
+        />
+
+        {!isError && (
+          <button
+            type="button"
+            onClick={() => window.open(`https://www.youtube.com/watch?v=${track.id ?? ''}`, '_blank')}
+            className="absolute bottom-2.5 right-2.5 rounded-full bg-black/75 px-3 py-1 text-[10px] font-bold text-white backdrop-blur-sm transition hover:bg-red-600 active:scale-95"
+          >
+            YouTube वीडियो देखें
+          </button>
+        )}
+
         {isError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black">
-            <img
-              src={`https://i.ytimg.com/vi/${track.id ?? ''}/hqdefault.jpg`}
-              alt=""
-              className="absolute inset-0 h-full w-full object-cover opacity-30"
-            />
-            <div className="relative flex flex-col items-center gap-3">
-              <p className="rounded bg-black/70 px-3 py-1.5 text-[11px] text-zinc-200">यह वीडियो अभी चल नहीं पाया</p>
-              <button
-                type="button"
-                onClick={() => window.open(`https://www.youtube.com/watch?v=${track.id ?? ''}`, '_blank')}
-                className="rounded-full bg-red-600 px-4 py-1.5 text-[11px] font-bold text-white transition hover:bg-red-700 active:scale-95"
-              >
-                YouTube पर देखें
-              </button>
-            </div>
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60">
+            <p className="rounded bg-black/80 px-3 py-1.5 text-[11px] text-zinc-200">यह गाना सीधे MP3 में नहीं मिला</p>
+            <button
+              type="button"
+              onClick={() => window.open(`https://www.youtube.com/watch?v=${track.id ?? ''}`, '_blank')}
+              className="rounded-full bg-red-600 px-4 py-1.5 text-[11px] font-bold text-white transition hover:bg-red-700 active:scale-95"
+            >
+              YouTube पर देखें
+            </button>
           </div>
         )}
+
         {isLoading && !isError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/50">
             <Loader2 className="h-8 w-8 animate-spin text-cyan-300" />
-            <p className="text-[11px] text-zinc-400">लोड हो रहा है...</p>
+            <p className="text-[11px] text-zinc-200">गाना लोड हो रहा है...</p>
           </div>
         )}
       </div>
