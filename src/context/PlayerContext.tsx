@@ -184,3 +184,377 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         keepAliveAudioRef.current?.play().catch(() => {});
         let streamUrl = audioUrlCacheRef.current.get(current.id) ?? null;
         if (!streamUrl) {
+          streamUrl = await fetchDirectAudioUrl(current.id);
+          if (streamUrl) audioUrlCacheRef.current.set(current.id, streamUrl);
+        }
+
+        if (streamUrl && document.hidden && currentItemRef.current?.id === current.id) {
+          audio.volume = 1;
+          audio.src = streamUrl;
+          if (currentTime > 0) {
+            try { audio.currentTime = currentTime; } catch {}
+          }
+          try {
+            await audio.play();
+            bgModeRef.current = true;
+            player.pauseVideo();
+            setMediaSessionMetadata(current);
+            setMediaSessionPlaybackState('playing');
+          } catch {
+            bgModeRef.current = false;
+            try { player.playVideo(); } catch {}
+          }
+        }
+      }
+    };
+
+    const restoreForegroundVideo = () => {
+      const player = playerRef.current;
+      const audio = bgAudioRef.current;
+      if (!player || !audio || !bgModeRef.current) return;
+
+      bgModeRef.current = false;
+      const resumeTime = audio.currentTime || 0;
+      const wasPlaying = !audio.paused;
+      audio.pause();
+      try {
+        if (resumeTime > 0) player.seekTo(resumeTime, true);
+        if (wasPlaying) player.playVideo();
+      } catch {}
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        void switchToBackgroundAudio();
+      } else {
+        restoreForegroundVideo();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [isPlaying]);
+
+  const updateUpNext = useCallback(() => {
+    const current = currentItemRef.current;
+    if (!current) {
+      upNextRef.current = [];
+      setUpNext([]);
+      return;
+    }
+    const queue = queueRef.current;
+    const index = queue.findIndex((item) => item.id === current.id);
+    const candidates = index >= 0 ? queue.slice(index + 1) : queue.filter((item) => !playedRef.current.has(item.id));
+    const filtered = candidates.filter((item) => !failedRef.current.has(item.id) && !playedRef.current.has(item.id));
+    upNextRef.current = filtered;
+    setUpNext(filtered);
+    setCanSkip(index > 0 || filtered.length > 0);
+  }, []);
+
+  const ensureRelated = useCallback(async (): Promise<void> => {
+    const current = currentItemRef.current;
+    if (!current || fetchingRef.current) return;
+    if (upNextRef.current.length >= RELATED_THRESHOLD) return;
+    fetchingRef.current = true;
+    setQueueLoading(true);
+    try {
+      const videos = await searchVideos(relatedQueryFor(current));
+      if (currentItemRef.current !== current) return;
+      const known = new Set<string>();
+      for (const item of queueRef.current) known.add(item.id);
+      for (const id of playedRef.current) known.add(id);
+      for (const id of failedRef.current) known.add(id);
+      const fresh = videos.filter((item) => !known.has(item.id)).slice(0, RELATED_FETCH_LIMIT);
+      if (fresh.length > 0) {
+        queueRef.current = [...queueRef.current, ...fresh];
+        updateUpNext();
+      }
+    } catch {} finally {
+      fetchingRef.current = false;
+      setQueueLoading(false);
+    }
+  }, [updateUpNext]);
+
+  const ensurePlayerReady = useCallback((): Promise<YTPlayer> => {
+    if (playerRef.current) return Promise.resolve(playerRef.current);
+    if (playerPromiseRef.current) return playerPromiseRef.current;
+    playerPromiseRef.current = createPlayer(hostEl, {
+      width: '100%',
+      height: '100%',
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, controls: 1 },
+      events: {
+        onStateChange: (event) => stateHandlerRef.current(event.data),
+        onError: () => errorHandlerRef.current(),
+      },
+    })
+      .then((player) => {
+        playerRef.current = player;
+        playerPromiseRef.current = null;
+        return player;
+      })
+      .catch((error: unknown) => {
+        playerPromiseRef.current = null;
+        throw error;
+      });
+    return playerPromiseRef.current;
+  }, [hostEl]);
+
+  const play = useCallback(
+    async (item: FeedItem, queue: FeedItem[] = []) => {
+      userPausedRef.current = false;
+      keepAliveAudioRef.current?.play().catch(() => {});
+
+      const requestId = ++requestIdRef.current;
+      const base = queue.length > 0 ? queue : queueRef.current;
+      const withItem = base.some((entry) => entry.id === item.id) ? base : [item, ...base];
+      queueRef.current = withItem;
+      currentItemRef.current = item;
+      playedRef.current.add(item.id);
+      updateUpNext();
+
+      setTrack({ id: item.id, title: item.title, channel: item.channel, thumbnail: thumbnailUrl(item.id) });
+      setStatus('loading');
+      setIsPlaying(false);
+      setMediaSessionMetadata(item);
+      setMediaSessionPlaybackState('playing');
+
+      void fetchDirectAudioUrl(item.id).then((url) => {
+        if (url) audioUrlCacheRef.current.set(item.id, url);
+      });
+
+      bgModeRef.current = false;
+      if (bgAudioRef.current) bgAudioRef.current.pause();
+
+      const readyPlayer = playerRef.current;
+      if (readyPlayer) {
+        try {
+          readyPlayer.loadVideoById(item.id);
+          readyPlayer.playVideo();
+          void ensureRelated();
+          return;
+        } catch {
+          playerRef.current = null;
+        }
+      }
+
+      try {
+        const player = await ensurePlayerReady();
+        if (requestId !== requestIdRef.current) return;
+        player.loadVideoById(item.id);
+        player.playVideo();
+      } catch {
+        if (requestId === requestIdRef.current) setStatus('error');
+      }
+      void ensureRelated();
+    },
+    [ensurePlayerReady, ensureRelated, updateUpNext]
+  );
+
+  useEffect(() => {
+    void ensurePlayerReady().catch(() => undefined);
+  }, [ensurePlayerReady]);
+
+  const playNext = useCallback(() => {
+    userPausedRef.current = false;
+    const requestId = requestIdRef.current;
+    const next = upNextRef.current[0];
+    if (next) {
+      void play(next, queueRef.current);
+      return;
+    }
+    void ensureRelated().then(() => {
+      if (requestIdRef.current !== requestId) return;
+      const fresh = upNextRef.current[0];
+      if (fresh) void play(fresh, queueRef.current);
+    });
+  }, [ensureRelated, play]);
+
+  const playPrevious = useCallback(() => {
+    userPausedRef.current = false;
+    const current = currentItemRef.current;
+    if (!current) return;
+    const queue = queueRef.current;
+    const index = queue.findIndex((item) => item.id === current.id);
+    if (index > 0) {
+      void play(queue[index - 1], queue);
+      return;
+    }
+    if (bgModeRef.current && bgAudioRef.current) {
+      bgAudioRef.current.currentTime = 0;
+      bgAudioRef.current.play().catch(() => {});
+      return;
+    }
+    const player = playerRef.current;
+    if (player) {
+      try {
+        player.seekTo(0, true);
+        player.playVideo();
+      } catch {}
+    }
+  }, [play]);
+
+  useEffect(() => {
+    playNextRef.current = playNext;
+  }, [playNext]);
+
+  useEffect(() => {
+    stateHandlerRef.current = (state: number) => {
+      if (bgModeRef.current) return;
+      if (state === 1) {
+        setStatus('ready');
+        setIsPlaying(true);
+        const current = currentItemRef.current;
+        if (current) setMediaSessionMetadata(current);
+        setMediaSessionPlaybackState('playing');
+      } else if (state === 2) {
+        setStatus('ready');
+        setIsPlaying(false);
+        setMediaSessionPlaybackState('paused');
+      } else if (state === 5) {
+        setStatus('ready');
+        setIsPlaying(false);
+        setMediaSessionPlaybackState('paused');
+      } else if (state === 0) {
+        setStatus('ready');
+        setIsPlaying(false);
+        setMediaSessionPlaybackState('paused');
+        playNextRef.current();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    errorHandlerRef.current = () => {
+      const current = currentItemRef.current;
+      if (current) failedRef.current.add(current.id);
+      updateUpNext();
+      setStatus('error');
+      setIsPlaying(false);
+      setMediaSessionPlaybackState('none');
+    };
+  }, [updateUpNext]);
+
+  const togglePlayPause = useCallback(() => {
+    if (bgModeRef.current && bgAudioRef.current) {
+      if (bgAudioRef.current.paused) {
+        userPausedRef.current = false;
+        bgAudioRef.current.play().catch(() => {});
+      } else {
+        userPausedRef.current = true;
+        bgAudioRef.current.pause();
+      }
+      return;
+    }
+    const player = playerRef.current;
+    if (!player) return;
+    let state = -1;
+    try { state = player.getPlayerState(); } catch { return; }
+    if (state === 1 || state === 3) {
+      userPausedRef.current = true;
+      player.pauseVideo();
+    } else {
+      userPausedRef.current = false;
+      player.playVideo();
+    }
+  }, []);
+
+  const seekBy = useCallback((seconds: number) => {
+    if (bgModeRef.current && bgAudioRef.current) {
+      bgAudioRef.current.currentTime = Math.max(0, bgAudioRef.current.currentTime + seconds);
+      return;
+    }
+    const player = playerRef.current;
+    if (!player) return;
+    try {
+      const now = player.getCurrentTime();
+      player.seekTo(Math.max(0, now + seconds), true);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const playFromMediaSession = () => {
+      userPausedRef.current = false;
+      if (bgModeRef.current && bgAudioRef.current) {
+        bgAudioRef.current.play().catch(() => {});
+        return;
+      }
+      playerRef.current?.playVideo();
+    };
+    const pauseFromMediaSession = () => {
+      userPausedRef.current = true;
+      if (bgModeRef.current && bgAudioRef.current) {
+        bgAudioRef.current.pause();
+        return;
+      }
+      playerRef.current?.pauseVideo();
+    };
+
+    const handlers: [MediaSessionAction, () => void][] = [
+      ['play', playFromMediaSession],
+      ['pause', pauseFromMediaSession],
+      ['previoustrack', playPrevious],
+      ['nexttrack', playNext],
+      ['seekbackward', () => seekBy(-SEEK_SECONDS)],
+      ['seekforward', () => seekBy(SEEK_SECONDS)],
+    ];
+
+    for (const [action, handler] of handlers) {
+      if ('mediaSession' in navigator) {
+        try { navigator.mediaSession.setActionHandler(action, handler); } catch {}
+      }
+      MediaSession.setActionHandler({ action }, handler).catch(() => {});
+    }
+
+    return () => {
+      for (const [action] of handlers) {
+        if ('mediaSession' in navigator) {
+          try { navigator.mediaSession.setActionHandler(action, null); } catch {}
+        }
+        MediaSession.setActionHandler({ action }, null).catch(() => {});
+      }
+    };
+  }, [playNext, playPrevious, seekBy]);
+
+  const close = useCallback(() => {
+    userPausedRef.current = true;
+    requestIdRef.current++;
+    bgModeRef.current = false;
+    if (bgAudioRef.current) {
+      bgAudioRef.current.pause();
+      bgAudioRef.current.src = '';
+    }
+    keepAliveAudioRef.current?.pause();
+    queueRef.current = [];
+    currentItemRef.current = null;
+    upNextRef.current = [];
+    playedRef.current = new Set();
+    setUpNext([]);
+    try { playerRef.current?.stopVideo(); } catch {}
+    setMediaSessionPlaybackState('none');
+    setTrack(null);
+    setStatus('idle');
+    setIsPlaying(false);
+    setCanSkip(false);
+  }, []);
+
+  const value = useMemo<PlayerContextValue>(
+    () => ({
+      track,
+      status,
+      isPlaying,
+      canSkip,
+      upNext,
+      queueLoading,
+      play,
+      togglePlayPause,
+      playNext,
+      playPrevious,
+      seekBy,
+      close,
+      attachVideoSurface,
+    }),
+    [track, status, isPlaying, canSkip, upNext, queueLoading, play, togglePlayPause, playNext, playPrevious, seekBy, close, attachVideoSurface]
+  );
+
+  return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
+}
