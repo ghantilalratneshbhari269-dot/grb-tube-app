@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies & Capacitor
         run: |
           npm install
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android @jofr/capacitor-media-session
 
       - name: Build web app
         run: npm run build
