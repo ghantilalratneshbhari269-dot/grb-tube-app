@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MediaSession } from '@jofr/capacitor-media-session';
 import { createPlayer, type YTPlayer } from '@/lib/ytPlayer';
-import { fetchDirectAudioUrl, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
+import { fetchStreamLinks, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
 
 const RELATED_THRESHOLD = 3;
-const RELATED_FETCH_LIMIT = 5;
+const RELATED_FETCH_LIMIT = 8;
 const SEEK_SECONDS = 10;
 
 // Tiny 1x1 transparent PNG so MediaSessionPlugin.java:131 never receives null artwork
@@ -106,6 +106,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const [canSkip, setCanSkip] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const videoSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const currentVideoUrlRef = useRef<string | null>(null);
   const usingNativeAudioRef = useRef(false);
   const playerRef = useRef<YTPlayer | null>(null);
   const playerPromiseRef = useRef<Promise<YTPlayer> | null>(null);
@@ -121,9 +124,62 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const errorHandlerRef = useRef<() => void>(() => undefined);
   const playNextRef = useRef<() => void>(() => undefined);
 
-  const attachVideoSurface = useCallback((_el: HTMLDivElement | null) => {}, []);
+  const syncVideoWithAudio = useCallback(() => {
+    const video = videoElRef.current;
+    const audio = audioRef.current;
+    if (!video || !audio || !currentVideoUrlRef.current) return;
+    if (document.hidden) {
+      video.pause();
+      return;
+    }
+    if (Math.abs(video.currentTime - audio.currentTime) > 0.45 && Number.isFinite(audio.currentTime)) {
+      try {
+        video.currentTime = audio.currentTime;
+      } catch {}
+    }
+    if (!audio.paused && video.paused) {
+      video.play().catch(() => {});
+    } else if (audio.paused && !video.paused) {
+      video.pause();
+    }
+  }, []);
+
+  const attachVideoSurface = useCallback(
+    (el: HTMLDivElement | null) => {
+      videoSurfaceRef.current = el;
+      const video = videoElRef.current;
+      if (!video) return;
+      if (el) {
+        el.innerHTML = '';
+        el.appendChild(video);
+        if (currentVideoUrlRef.current) {
+          if (video.src !== currentVideoUrlRef.current) {
+            video.src = currentVideoUrlRef.current;
+          }
+          syncVideoWithAudio();
+        }
+      } else {
+        video.pause();
+        if (video.parentElement) {
+          video.parentElement.removeChild(video);
+        }
+      }
+    },
+    [syncVideoWithAudio]
+  );
 
   useEffect(() => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', 'true');
+    video.preload = 'metadata';
+    video.style.width = '100%';
+    video.style.height = '100%';
+    video.style.objectFit = 'contain';
+    video.style.backgroundColor = '#000';
+    videoElRef.current = video;
+
     const audio = new Audio();
     audio.preload = 'auto';
     audio.setAttribute('playsinline', 'true');
@@ -136,6 +192,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       const current = currentItemRef.current;
       if (current) setSafeMediaMetadata(current);
       setSafePlaybackState('playing');
+      syncVideoWithAudio();
     };
 
     const onPause = () => {
@@ -149,6 +206,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setStatus('ready');
       setIsPlaying(false);
       setSafePlaybackState('paused');
+      video.pause();
     };
 
     const onEnded = () => {
@@ -156,29 +214,44 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setStatus('ready');
       setIsPlaying(false);
       setSafePlaybackState('paused');
+      video.pause();
       playNextRef.current();
     };
 
     const onTimeUpdate = () => {
       if (!usingNativeAudioRef.current) return;
       updateSafePosition(audio.duration, audio.currentTime);
+      syncVideoWithAudio();
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        video.pause();
+      } else {
+        syncVideoWithAudio();
+      }
     };
 
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('timeupdate', onTimeUpdate);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       audio.pause();
       audio.src = '';
+      video.pause();
+      video.src = '';
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('timeupdate', onTimeUpdate);
+      document.removeEventListener('visibilitychange', onVisibility);
       audioRef.current = null;
+      videoElRef.current = null;
     };
-  }, []);
+  }, [syncVideoWithAudio]);
 
   useEffect(() => {
     if (document.body && hostEl.parentElement !== document.body) {
@@ -331,17 +404,36 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
       }
+      currentVideoUrlRef.current = null;
+      if (videoElRef.current) {
+        videoElRef.current.pause();
+        videoElRef.current.removeAttribute('src');
+      }
 
       void ensureRelated();
 
-      const directUrl = item.audioUrl || (await fetchDirectAudioUrl(item.id));
+      const links = item.audioUrl
+        ? { audioUrl: item.audioUrl, videoUrl: null }
+        : await fetchStreamLinks(item.id);
       if (requestId !== requestIdRef.current) return;
 
-      if (directUrl && audioRef.current) {
+      const playableAudio = links.audioUrl || links.videoUrl;
+      currentVideoUrlRef.current = links.videoUrl;
+
+      if (videoElRef.current && links.videoUrl) {
+        videoElRef.current.src = links.videoUrl;
+        if (videoSurfaceRef.current) {
+          videoSurfaceRef.current.innerHTML = '';
+          videoSurfaceRef.current.appendChild(videoElRef.current);
+        }
+      }
+
+      if (playableAudio && audioRef.current) {
         try {
           usingNativeAudioRef.current = true;
-          audioRef.current.src = directUrl;
+          audioRef.current.src = playableAudio;
           await audioRef.current.play();
+          syncVideoWithAudio();
           return;
         } catch {
           usingNativeAudioRef.current = false;
@@ -350,7 +442,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
       await playWithYtFallback(item, requestId);
     },
-    [ensureRelated, playWithYtFallback, updateUpNext]
+    [ensureRelated, playWithYtFallback, syncVideoWithAudio, updateUpNext]
   );
 
   useEffect(() => {
@@ -385,6 +477,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     if (usingNativeAudioRef.current && audioRef.current) {
       audioRef.current.currentTime = 0;
       audioRef.current.play().catch(() => {});
+      syncVideoWithAudio();
       return;
     }
     const player = playerRef.current;
@@ -394,7 +487,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         player.playVideo();
       } catch {}
     }
-  }, [play]);
+  }, [play, syncVideoWithAudio]);
 
   useEffect(() => {
     playNextRef.current = playNext;
@@ -470,21 +563,25 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     }
   }, []);
 
-  const seekBy = useCallback((seconds: number) => {
-    if (usingNativeAudioRef.current && audioRef.current) {
-      const nextTime = Math.max(0, audioRef.current.currentTime + seconds);
-      audioRef.current.currentTime = Number.isFinite(audioRef.current.duration)
-        ? Math.min(audioRef.current.duration, nextTime)
-        : nextTime;
-      return;
-    }
-    const player = playerRef.current;
-    if (!player) return;
-    try {
-      const now = player.getCurrentTime();
-      player.seekTo(Math.max(0, now + seconds), true);
-    } catch {}
-  }, []);
+  const seekBy = useCallback(
+    (seconds: number) => {
+      if (usingNativeAudioRef.current && audioRef.current) {
+        const nextTime = Math.max(0, audioRef.current.currentTime + seconds);
+        audioRef.current.currentTime = Number.isFinite(audioRef.current.duration)
+          ? Math.min(audioRef.current.duration, nextTime)
+          : nextTime;
+        syncVideoWithAudio();
+        return;
+      }
+      const player = playerRef.current;
+      if (!player) return;
+      try {
+        const now = player.getCurrentTime();
+        player.seekTo(Math.max(0, now + seconds), true);
+      } catch {}
+    },
+    [syncVideoWithAudio]
+  );
 
   useEffect(() => {
     const handlers: [MediaSessionAction, () => void][] = [
@@ -558,6 +655,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
+    }
+    currentVideoUrlRef.current = null;
+    if (videoElRef.current) {
+      videoElRef.current.pause();
+      videoElRef.current.removeAttribute('src');
     }
     try { playerRef.current?.stopVideo(); } catch {}
   }, []);
