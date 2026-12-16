@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, ListMusic, Pause, Play, SkipBack, SkipForward, Tv, Music } from 'lucide-react';
 import type { PlayerTrack, FeedItem } from '@/lib/youtube';
 
+declare global {
+  interface Window {
+    __GRB_VIDEO_MODE__?: boolean;
+  }
+}
+
 interface FullscreenPlayerProps {
   track: PlayerTrack;
   upNext: FeedItem[];
@@ -37,8 +43,11 @@ export default function FullscreenPlayer({
   const isPlayingRef = useRef(isPlaying);
   const onToggleRef = useRef(onToggle);
 
+  window.__GRB_VIDEO_MODE__ = videoMode;
+
   useEffect(() => {
     videoModeRef.current = videoMode;
+    window.__GRB_VIDEO_MODE__ = videoMode;
   }, [videoMode]);
 
   useEffect(() => {
@@ -54,15 +63,29 @@ export default function FullscreenPlayer({
     return () => attachVideoSurface(null);
   }, [surfaceEl, videoMode, attachVideoSurface]);
 
+  // Keep background audio strictly paused whenever videoMode is active
   useEffect(() => {
     if (videoMode && isPlaying) {
       onToggle();
     }
-  }, [videoMode, track.id]);
+  }, [videoMode, isPlaying, track.id, onToggle]);
+
+  // When minimizing fullscreen player, switch to audio mode so music keeps playing in mini-player
+  const handleMinimize = () => {
+    if (videoMode) {
+      window.__GRB_VIDEO_MODE__ = false;
+      setVideoMode(false);
+      if (!isPlaying) {
+        onToggle();
+      }
+    }
+    onMinimize();
+  };
 
   useEffect(() => {
     const switchToBackgroundAudio = () => {
       if (videoModeRef.current) {
+        window.__GRB_VIDEO_MODE__ = false;
         setVideoMode(false);
         if (!isPlayingRef.current) {
           onToggleRef.current();
@@ -81,6 +104,7 @@ export default function FullscreenPlayer({
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('grb-power-lock', switchToBackgroundAudio);
     return () => {
+      window.__GRB_VIDEO_MODE__ = false;
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('grb-power-lock', switchToBackgroundAudio);
     };
@@ -94,7 +118,7 @@ export default function FullscreenPlayer({
       <header className="flex items-center justify-between gap-2 px-3 py-2.5">
         <button
           type="button"
-          onClick={onMinimize}
+          onClick={handleMinimize}
           aria-label="Minimize player"
           className="rounded-full p-2 text-white transition hover:bg-white/10 active:scale-95"
         >
@@ -104,7 +128,11 @@ export default function FullscreenPlayer({
         <div className="flex items-center gap-1 rounded-full border border-[#2a2a2a] bg-[#141414] p-0.5">
           <button
             type="button"
-            onClick={() => setVideoMode(true)}
+            onClick={() => {
+              window.__GRB_VIDEO_MODE__ = true;
+              setVideoMode(true);
+              if (isPlaying) onToggle();
+            }}
             className={`flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition ${
               videoMode ? 'bg-red-600 text-white' : 'text-zinc-400 hover:text-white'
             }`}
@@ -114,6 +142,7 @@ export default function FullscreenPlayer({
           <button
             type="button"
             onClick={() => {
+              window.__GRB_VIDEO_MODE__ = false;
               setVideoMode(false);
               if (!isPlaying) onToggle();
             }}
@@ -190,6 +219,7 @@ export default function FullscreenPlayer({
           type="button"
           onClick={() => {
             if (videoMode) {
+              window.__GRB_VIDEO_MODE__ = false;
               setVideoMode(false);
               if (!isPlaying) onToggle();
             } else {
