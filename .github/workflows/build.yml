@@ -217,15 +217,28 @@ jobs:
           name: GRB-Tube-APK
           path: android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
 
-      - name: Publish Direct In-App Update Release
+      - name: Publish Latest Rolling Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
           name: GRB Tube Latest (Build #${{ github.run_number }})
           body: Build #${{ github.run_number }}
+          draft: false
           prerelease: false
           make_latest: true
           files: |
             android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
             version.json
 
+      - name: Publish Versioned Release Tag
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: GRB Tube v${{ github.run_number }}
+          body: Build #${{ github.run_number }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: |
+            android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
+            version.json
