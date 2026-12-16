@@ -1,3 +1,11 @@
+import {
+  cleanupExpiredGrbMemory,
+  getSearchFromDevice,
+  getStreamFromDevice,
+  saveSearchToDevice,
+  saveStreamToDevice,
+} from './grbMemory';
+
 export type SearchSort = 'relevance' | 'date' | 'viewCount';
 
 export interface FeedItem {
@@ -61,9 +69,25 @@ const SCROLL_VARIATIONS = [
   'viral video song',
 ];
 
-// Wake Render server in background immediately when app opens
+// Wake Render server & clean expired device memory in background when app opens
 if (typeof window !== 'undefined') {
-  fetch(`${GRB_SERVER_URL}/`, { mode: 'no-cors' }).catch(() => {});
+  fetch(`${GRB_SERVER_URL}/health`, { mode: 'no-cors' }).catch(() => {});
+  cleanupExpiredGrbMemory().catch(() => {});
+}
+
+// Warm up top tracks on server + device memory in background
+export function prefetchTracksInBackground(videos: FeedItem[]): void {
+  const ids = videos
+    .slice(0, 5)
+    .map((v) => v.id)
+    .filter((id) => VIDEO_ID_PATTERN.test(id));
+  if (ids.length === 0) return;
+
+  fetch(`${GRB_SERVER_URL}/prefetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoIds: ids }),
+  }).catch(() => {});
 }
 
 export function thumbnailUrl(id: string): string {
@@ -188,6 +212,19 @@ async function searchInvidious(base: string, query: string, order: string, page 
   };
 }
 
+async function fetchFreshSearch(cleanQuery: string, order: SearchSort): Promise<SearchPage> {
+  const page = await Promise.any([
+    searchGrbServer(cleanQuery, order, 1),
+    ...PIPED_INSTANCES.map((base) => searchPiped(base, cleanQuery, order)),
+    ...INVIDIOUS_INSTANCES.map((base) => searchInvidious(base, cleanQuery, order, 1)),
+  ]);
+  if (page.videos.length > 0) {
+    saveSearchToDevice(`${cleanQuery}:${order}`, page.videos).catch(() => {});
+    prefetchTracksInBackground(page.videos);
+  }
+  return page;
+}
+
 export async function searchVideosPaginated(
   query: string,
   order: SearchSort = 'relevance',
@@ -200,11 +237,20 @@ export async function searchVideosPaginated(
       return await searchGrbServer(cleanQuery, order, pageNum);
     }
     if (!pageToken) {
-      return await Promise.any([
-        searchGrbServer(cleanQuery, order, 1),
-        ...PIPED_INSTANCES.map((base) => searchPiped(base, cleanQuery, order)),
-        ...INVIDIOUS_INSTANCES.map((base) => searchInvidious(base, cleanQuery, order, 1)),
-      ]);
+      // 1. Check on-device GRB Memory first for 0ms instant response
+      const cachedVideos = await getSearchFromDevice<FeedItem[]>(`${cleanQuery}:${order}`);
+      if (Array.isArray(cachedVideos) && cachedVideos.length > 0) {
+        // Refresh cache silently in background for next time
+        fetchFreshSearch(cleanQuery, order).catch(() => {});
+        prefetchTracksInBackground(cachedVideos);
+        return {
+          videos: sortVideos(cachedVideos, order),
+          nextPageToken: 'grb:2',
+        };
+      }
+
+      // 2. Otherwise race GRB Server + Piped + Invidious and save to device memory
+      return await fetchFreshSearch(cleanQuery, order);
     }
   } catch {}
 
@@ -232,22 +278,65 @@ export async function searchVideos(
   return page.videos;
 }
 
+const inFlightStreamRequests = new Map<string, Promise<StreamLinks>>();
+
 export async function fetchStreamLinks(videoId: string): Promise<StreamLinks> {
   if (!VIDEO_ID_PATTERN.test(videoId)) {
     return { audioUrl: null, videoUrl: null };
   }
-  try {
-    const data = (await fetchJsonWithTimeout(
-      `${GRB_SERVER_URL}/stream/${encodeURIComponent(videoId)}`,
-      12000
-    )) as { audioUrl?: string | null; videoUrl?: string | null };
+
+  // 1. Instant lookup from on-device GRB Memory (zero delay on Home/Power button)
+  const cached = await getStreamFromDevice(videoId);
+  if (cached && (cached.audioUrl || cached.videoUrl)) {
     return {
-      audioUrl: typeof data.audioUrl === 'string' && data.audioUrl ? data.audioUrl : null,
-      videoUrl: typeof data.videoUrl === 'string' && data.videoUrl ? data.videoUrl : null,
+      audioUrl: cached.audioUrl,
+      videoUrl: cached.videoUrl,
     };
-  } catch {
-    return { audioUrl: null, videoUrl: null };
   }
+
+  if (inFlightStreamRequests.has(videoId)) {
+    return inFlightStreamRequests.get(videoId)!;
+  }
+
+  const reqPromise = (async (): Promise<StreamLinks> => {
+    try {
+      const data = (await fetchJsonWithTimeout(
+        `${GRB_SERVER_URL}/stream/${encodeURIComponent(videoId)}`,
+        12000
+      )) as {
+        title?: string;
+        channel?: string;
+        duration?: number;
+        audioUrl?: string | null;
+        videoUrl?: string | null;
+      };
+
+      const links: StreamLinks = {
+        audioUrl: typeof data.audioUrl === 'string' && data.audioUrl ? data.audioUrl : null,
+        videoUrl: typeof data.videoUrl === 'string' && data.videoUrl ? data.videoUrl : null,
+      };
+
+      if (links.audioUrl || links.videoUrl) {
+        saveStreamToDevice({
+          id: videoId,
+          title: data.title || '',
+          channel: data.channel || '',
+          duration: data.duration || 0,
+          audioUrl: links.audioUrl,
+          videoUrl: links.videoUrl || `${GRB_SERVER_URL}/video/${videoId}`,
+        }).catch(() => {});
+      }
+
+      return links;
+    } catch {
+      return { audioUrl: null, videoUrl: null };
+    } finally {
+      inFlightStreamRequests.delete(videoId);
+    }
+  })();
+
+  inFlightStreamRequests.set(videoId, reqPromise);
+  return reqPromise;
 }
 
 export async function fetchDirectAudioUrl(videoId: string): Promise<string | null> {
