@@ -3,21 +3,19 @@ import { ChevronsDown, Heart, Loader2, RefreshCw, Share2, Volume2, VolumeX, Zap 
 import { fetchStreamLinks, searchVideos, type FeedItem } from '@/lib/youtube';
 import { usePlayer } from '@/context/playerContext';
 
-const SHORTS_TABS = [
-  { label: 'भोजपुरी शॉर्ट्स', query: 'Bhojpuri shorts video 2026 #shorts' },
-  { label: 'हिंदी शॉर्ट्स', query: 'Hindi Bollywood shorts 2026 #shorts' },
-  { label: 'डांस & DJ', query: 'Bhojpuri Hindi dance reel #shorts' },
-  { label: 'कॉमेडी & शायरी', query: 'Hindi Bhojpuri comedy shayari #shorts' },
+const SHORTS_QUERIES = [
+  'Bhojpuri shorts video 2026 #shorts',
+  'Hindi Bollywood shorts 2026 #shorts',
+  'Bhojpuri Hindi dance reel #shorts',
+  'Trending viral shorts 2026 #shorts',
 ];
 
-// Keep only genuine short-form videos (4s to 65s) and exclude full songs/movies/fallback long tracks
 function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
   const longTitlePattern =
     /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full movie|episode)/i;
 
   return items.filter((item) => {
     const dur = typeof item.duration === 'number' ? item.duration : 0;
-    // Must have a valid short duration between 4 and 65 seconds
     if (dur < 4 || dur > 65) return false;
     if (longTitlePattern.test(item.title)) return false;
     return true;
@@ -33,7 +31,6 @@ function formatSeconds(sec?: number): string {
 
 export default function ShortsSection() {
   const player = usePlayer();
-  const [activeTab, setActiveTab] = useState(0);
   const [shorts, setShorts] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -45,6 +42,7 @@ export default function ShortsSection() {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const advancingRef = useRef(false);
+  const queryIdxRef = useRef(0);
 
   useEffect(() => {
     window.__GRB_VIDEO_MODE__ = true;
@@ -53,20 +51,19 @@ export default function ShortsSection() {
     }
   }, []);
 
-  const loadShorts = async (tabIdx: number, append = false) => {
+  const loadShorts = async (append = false) => {
     if (!append) setLoading(true);
     try {
-      const baseQuery = SHORTS_TABS[tabIdx]?.query ?? SHORTS_TABS[0].query;
-      const suffixes = ['', ' trending reel', ' viral short', ' new status'];
-      const pickSuffix = append
-        ? suffixes[Math.floor(Math.random() * (suffixes.length - 1)) + 1]
-        : '';
+      const q = SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length];
+      queryIdxRef.current += 1;
 
-      const raw = await searchVideos(`${baseQuery}${pickSuffix}`, 'relevance');
+      const raw = await searchVideos(q, 'relevance');
       let genuine = filterGenuineShorts(raw);
 
       if (genuine.length < 5) {
-        const extra = await searchVideos(`${baseQuery} youtube shorts`, 'date');
+        const nextQ = SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length];
+        queryIdxRef.current += 1;
+        const extra = await searchVideos(nextQ, 'date');
         const extraGenuine = filterGenuineShorts(extra);
         const seen = new Set(genuine.map((v) => v.id));
         genuine = [...genuine, ...extraGenuine.filter((v) => !seen.has(v.id))];
@@ -90,10 +87,9 @@ export default function ShortsSection() {
   };
 
   useEffect(() => {
-    void loadShorts(activeTab, false);
-  }, [activeTab]);
+    void loadShorts(false);
+  }, []);
 
-  // Resolve direct MP4 stream for current & next short so they play natively without "Video unavailable"
   useEffect(() => {
     const targets = [shorts[activeIndex], shorts[activeIndex + 1]].filter(Boolean);
     for (const item of targets) {
@@ -120,21 +116,19 @@ export default function ShortsSection() {
     });
     setActiveIndex(nextIdx);
     if (nextIdx >= shorts.length - 3 && !loading) {
-      void loadShorts(activeTab, true);
+      void loadShorts(true);
     }
     setTimeout(() => {
       advancingRef.current = false;
     }, 900);
-  }, [activeIndex, shorts.length, loading, activeTab]);
+  }, [activeIndex, shorts.length, loading]);
 
-  // Fallback duration timer when using iframe embed
   useEffect(() => {
     if (!autoNext || shorts.length === 0) return;
     const currentItem = shorts[activeIndex];
     if (!currentItem) return;
 
     const resolved = streamMap[currentItem.id];
-    // Native <video> handles its own exact onEnded event
     if (resolved && resolved !== 'embed') return;
 
     const durSec = currentItem.duration && currentItem.duration > 3 ? currentItem.duration : 30;
@@ -152,7 +146,7 @@ export default function ShortsSection() {
     if (nextIndex !== activeIndex && nextIndex >= 0 && nextIndex < shorts.length) {
       setActiveIndex(nextIndex);
       if (nextIndex >= shorts.length - 3 && !loading) {
-        void loadShorts(activeTab, true);
+        void loadShorts(true);
       }
     }
   };
@@ -180,29 +174,15 @@ export default function ShortsSection() {
 
   return (
     <div className="relative flex h-full w-full flex-col bg-black">
-      <div className="no-scrollbar absolute inset-x-0 top-0 z-30 flex items-center gap-1.5 overflow-x-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent px-3 py-2.5">
-        <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black text-white">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/35 to-transparent px-3.5 py-3">
+        <span className="pointer-events-auto flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
           <Zap className="h-3 w-3 fill-white" /> SHORTS
         </span>
-        {SHORTS_TABS.map((tab, idx) => (
-          <button
-            key={tab.label}
-            type="button"
-            onClick={() => setActiveTab(idx)}
-            className={`whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-bold transition active:scale-95 ${
-              activeTab === idx
-                ? 'bg-white text-black'
-                : 'bg-black/60 text-zinc-200 backdrop-blur-sm hover:bg-black/80'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
         <button
           type="button"
-          onClick={() => void loadShorts(activeTab, false)}
+          onClick={() => void loadShorts(false)}
           aria-label="Refresh Shorts"
-          className="ml-auto shrink-0 rounded-full bg-black/60 p-1.5 text-cyan-300 backdrop-blur-sm active:scale-95"
+          className="pointer-events-auto rounded-full bg-black/55 p-2 text-cyan-300 backdrop-blur-sm active:scale-95"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
         </button>
@@ -211,14 +191,14 @@ export default function ShortsSection() {
       {loading && shorts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-zinc-300">
           <Loader2 className="h-7 w-7 animate-spin text-red-500" />
-          <p>असली Shorts लोड हो रहे हैं...</p>
+          <p>Shorts लोड हो रहे हैं...</p>
         </div>
       ) : shorts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-zinc-300">
-          <p>सर्वर जाग रहा है — एक बार रिफ्रेश दबाएँ।</p>
+          <p>अभी कोई Short वीडियो नहीं मिला।</p>
           <button
             type="button"
-            onClick={() => void loadShorts(activeTab, false)}
+            onClick={() => void loadShorts(false)}
             className="rounded-full bg-red-600 px-4 py-1.5 text-xs font-bold text-white active:scale-95"
           >
             Shorts लोड करें
