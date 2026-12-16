@@ -70,6 +70,7 @@ function AppShell() {
           <TubeSection
             query={feedQuery}
             sort={sort}
+            isFullscreenOpen={expanded}
             onSelectQuery={setFeedQuery}
             onExpandFull={() => setExpanded(true)}
           />
@@ -91,6 +92,7 @@ function AppShell() {
           onToggle={player.togglePlayPause}
           onPrevious={player.playPrevious}
           onNext={player.playNext}
+          onSeekBy={player.seekBy}
           onPlayFromQueue={(item) => player.play(item)}
           onMinimize={minimizePlayer}
           attachVideoSurface={player.attachVideoSurface}
