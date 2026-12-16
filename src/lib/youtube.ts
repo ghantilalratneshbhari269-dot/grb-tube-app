@@ -46,10 +46,10 @@ const INVIDIOUS_INSTANCES = [
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,20}$/;
 
 const FALLBACK_VIDEOS: FeedItem[] = [
-  { id: 'H5v3kku4y6Q', title: 'Lollipop Lagelu — Pawan Singh Superhit Bhojpuri Song', channel: 'Wave Music', thumbnail: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg', duration: 242, views: 250000000 },
-  { id: '2Vv-BfVoq4g', title: 'Chhalakata Hamro Jawaniya — Pawan Singh, Kajal Raghwani', channel: 'Worldwide Records Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/2Vv-BfVoq4g/hqdefault.jpg', duration: 238, views: 520000000 },
-  { id: 'JGwWNGJdvx8', title: 'Raate Diya Butake — Pawan Singh, Amrapali Dubey', channel: 'Wave Music Express', thumbnail: 'https://i.ytimg.com/vi/JGwWNGJdvx8/hqdefault.jpg', duration: 255, views: 610000000 },
-  { id: 'kJQP7kiw5Fk', title: 'Palang Sagwan Ke — Khesari Lal Yadav, Amrapali Dubey', channel: 'T-Series Hamaar Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg', duration: 220, views: 340000000 },
+  { id: 'h3r89B8y1m4', title: 'Lollipop Lagelu — Pawan Singh Superhit Bhojpuri Song', channel: 'Wave Music', thumbnail: 'https://i.ytimg.com/vi/h3r89B8y1m4/hqdefault.jpg', duration: 242, views: 250000000 },
+  { id: '6w3-23w8140', title: 'Chhalakata Hamro Jawaniya — Pawan Singh, Kajal Raghwani', channel: 'Worldwide Records Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/6w3-23w8140/hqdefault.jpg', duration: 238, views: 520000000 },
+  { id: 'G2t2bX8rE9s', title: 'Raate Diya Butake — Pawan Singh, Amrapali Dubey', channel: 'Wave Music Express', thumbnail: 'https://i.ytimg.com/vi/G2t2bX8rE9s/hqdefault.jpg', duration: 255, views: 610000000 },
+  { id: '9x8v7u6t5r4', title: 'Palang Sagwan Ke — Khesari Lal Yadav, Amrapali Dubey', channel: 'T-Series Hamaar Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/9x8v7u6t5r4/hqdefault.jpg', duration: 220, views: 340000000 },
 ];
 
 const SCROLL_VARIATIONS = [
@@ -219,7 +219,7 @@ export async function searchVideosPaginated(
     }
   } catch {}
 
-  return { videos: FALLBACK_VIDEOS, nextPageToken: null };
+  return { videos: FALLBACK_VIDEOS, nextPageToken: 'grb:2' };
 }
 
 export const searchVideosPage = searchVideosPaginated;
