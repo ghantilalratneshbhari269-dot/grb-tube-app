@@ -111,7 +111,6 @@ export default function ShortsSection() {
     }, 900);
   }, [activeIndex, shorts.length, loading, activeTab]);
 
-  // Listen for YouTube embed ended state (state === 0) and fallback duration timer for auto-scroll
   useEffect(() => {
     if (!autoNext || shorts.length === 0) return;
 
@@ -123,7 +122,6 @@ export default function ShortsSection() {
       if (!event.origin.includes('youtube')) return;
       try {
         const parsed = JSON.parse(event.data);
-        // YouTube postMessage sends playerState: 0 when video finishes
         if (
           (parsed?.event === 'onStateChange' && parsed?.info === 0) ||
           parsed?.info?.playerState === 0
@@ -137,7 +135,6 @@ export default function ShortsSection() {
 
     window.addEventListener('message', onMessage);
 
-    // Ask YouTube iframe to send state change events once loaded
     const handshakeTimer = setInterval(() => {
       const win = iframeRef.current?.contentWindow;
       if (win) {
@@ -149,7 +146,6 @@ export default function ShortsSection() {
       }
     }, 1000);
 
-    // Backup timer using the video's exact duration (+1.5s buffer) so it never gets stuck
     const parsedSecs = parseDurationSeconds(currentItem.duration);
     const fallbackMs = parsedSecs && parsedSecs > 3 ? (parsedSecs + 1.5) * 1000 : 32000;
     const backupTimer = setTimeout(() => {
@@ -266,4 +262,76 @@ export default function ShortsSection() {
                   <img
                     src={`https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`}
                     alt={item.title}
-                    className="h-full w-
+                    className="h-full w-full object-cover opacity-80"
+                  />
+                )}
+
+                <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleLike(item.id)}
+                    className="flex flex-col items-center gap-1 text-white active:scale-90"
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
+                      <Heart className={`h-5 w-5 ${liked ? 'fill-red-500 text-red-500' : 'text-white'}`} />
+                    </span>
+                    <span className="text-[10px] font-bold">{liked ? 'Liked' : 'पसंद'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAutoNext((a) => !a)}
+                    className="flex flex-col items-center gap-1 text-white active:scale-90"
+                  >
+                    <span
+                      className={`flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-sm ${
+                        autoNext ? 'bg-cyan-400 text-black' : 'bg-black/55 text-zinc-300'
+                      }`}
+                    >
+                      <ChevronsDown className="h-5 w-5" />
+                    </span>
+                    <span className="text-[10px] font-bold">{autoNext ? 'Auto ON' : 'Auto OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMuted((m) => !m)}
+                    className="flex flex-col items-center gap-1 text-white active:scale-90"
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
+                      {muted ? <VolumeX className="h-5 w-5 text-red-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
+                    </span>
+                    <span className="text-[10px] font-bold">{muted ? 'म्यूट' : 'आवाज़'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => shareShort(item)}
+                    className="flex flex-col items-center gap-1 text-white active:scale-90"
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
+                      <Share2 className="h-5 w-5 text-white" />
+                    </span>
+                    <span className="text-[10px] font-bold">शेयर</span>
+                  </button>
+                </div>
+
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pb-20 pt-10 pr-16">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-extrabold text-cyan-300">@{item.channel}</p>
+                    {item.duration && (
+                      <span className="rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold text-zinc-200">
+                        {item.duration}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-white">{item.title}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
