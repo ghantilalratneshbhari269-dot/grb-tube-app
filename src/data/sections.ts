@@ -1,6 +1,6 @@
-import { Instagram, User, Wand2, Youtube, type LucideIcon } from 'lucide-react';
+import { Instagram, User, Wand2, Youtube, Zap, type LucideIcon } from 'lucide-react';
 
-export type SectionId = 'tube' | 'gram' | 'studio' | 'profile';
+export type SectionId = 'tube' | 'shorts' | 'gram' | 'studio' | 'profile';
 
 interface SectionMeta {
   title: string;
@@ -16,6 +16,12 @@ export const SECTIONS: Record<SectionId, SectionMeta> = {
     title: 'GRB TUBE',
     label: 'GRB Tube',
     icon: Youtube,
+    activeClass: 'border-red-500 text-red-500',
+  },
+  shorts: {
+    title: 'GRB SHORTS',
+    label: 'Shorts',
+    icon: Zap,
     activeClass: 'border-red-500 text-red-500',
   },
   gram: {
