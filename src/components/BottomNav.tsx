@@ -33,7 +33,7 @@ export default function BottomNav({ active, onChange }: BottomNavProps) {
   return (
     <nav className="absolute inset-x-0 bottom-0 z-50 flex h-16 items-center justify-around border-t border-[#222] bg-[#0f0f0f] text-[10px] font-medium">
       <NavButton icon={Home} label="होम" isActive={active === 'tube'} onClick={() => onChange('tube')} />
-      <NavButton icon={Zap} label="Shorts" isActive={false} onClick={() => onChange('tube')} />
+      <NavButton icon={Zap} label="Shorts" isActive={active === 'shorts'} onClick={() => onChange('shorts')} />
       <button
         type="button"
         onClick={() => onChange('studio')}
