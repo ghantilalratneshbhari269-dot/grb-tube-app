@@ -42,9 +42,9 @@ jobs:
           npm install
           npm install @capacitor/core @capacitor/cli @capacitor/android @jofr/capacitor-media-session --legacy-peer-deps
 
-      - name: Build web app with Build ID
+      - name: Build web app with Build Number
         env:
-          VITE_APP_BUILD_ID: ${{ github.sha }}
+          VITE_APP_BUILD_NUM: ${{ github.run_number }}
         run: npm run build
 
       - name: Initialize Capacitor & Android
@@ -143,12 +143,14 @@ jobs:
           }
           EOF
 
-      - name: Build Debug APK
+      - name: Build Debug APK & Version File
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/GRB-Tube-latest.apk
+          cd ..
+          printf '{"build":%s,"apkUrl":"https://github.com/ghantilalratneshbihari269-dot/grb-tube-app/releases/download/latest-apk/GRB-Tube-latest.apk"}\n' "${{ github.run_number }}" > version.json
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -160,8 +162,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: GRB Tube Latest (${{ github.sha }})
-          body: ${{ github.sha }}
+          name: GRB Tube Latest (Build #${{ github.run_number }})
+          body: Build #${{ github.run_number }}
           prerelease: false
           make_latest: true
-          files: android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
+          files: |
+            android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
+            version.json
