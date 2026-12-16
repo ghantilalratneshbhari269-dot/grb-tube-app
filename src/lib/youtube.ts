@@ -46,13 +46,10 @@ const INVIDIOUS_INSTANCES = [
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{6,20}$/;
 
 const FALLBACK_VIDEOS: FeedItem[] = [
-  { id: 'c1y0X86w3c4', title: 'सड़िया — पवन सिंह, शिवानी सिंह', channel: 'Aadishakti Films', thumbnail: 'https://i.ytimg.com/vi/c1y0X86w3c4/hqdefault.jpg', duration: 215 },
-  { id: 'Z08s_P_B52k', title: 'बबुआन — पवन सिंह, शिल्पी राज, चांदनी सिंह', channel: 'Sur Music', thumbnail: 'https://i.ytimg.com/vi/Z08s_P_B52k/hqdefault.jpg', duration: 230 },
-  { id: 'u73sN-nQ2E4', title: 'Sorry Sorry — पवन सिंह, काजल राघवानी', channel: 'Worldwide Records Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/u73sN-nQ2E4/hqdefault.jpg', duration: 245 },
-  { id: 'yM6g57iK5_Q', title: 'कमर में दागी — खेसारी लाल यादव, शिल्पी राज', channel: 'Aaradhya Films', thumbnail: 'https://i.ytimg.com/vi/yM6g57iK5_Q/hqdefault.jpg', duration: 210 },
-  { id: '3o9d6S_C31E', title: 'हमरो उमर लाग जाए — पवन सिंह, गरिमा परिहार', channel: 'Worldwide Records Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/3o9d6S_C31E/hqdefault.jpg', duration: 225 },
-  { id: '4f_9p7B6m3U', title: 'राते दिया बुताके — पवन सिंह, आम्रपाली दुबे', channel: 'Wave Music Express', thumbnail: 'https://i.ytimg.com/vi/4f_9p7B6m3U/hqdefault.jpg', duration: 240 },
-  { id: 'e_k1K8v7y_8', title: 'टूट जाई पलंग राजा जी — खेसारी लाल यादव', channel: 'PBR MUSIC', thumbnail: 'https://i.ytimg.com/vi/e_k1K8v7y_8/hqdefault.jpg', duration: 205 },
+  { id: 'H5v3kku4y6Q', title: 'Lollipop Lagelu — Pawan Singh Superhit Bhojpuri Song', channel: 'Wave Music', thumbnail: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg', duration: 242, views: 250000000 },
+  { id: '2Vv-BfVoq4g', title: 'Chhalakata Hamro Jawaniya — Pawan Singh, Kajal Raghwani', channel: 'Worldwide Records Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/2Vv-BfVoq4g/hqdefault.jpg', duration: 238, views: 520000000 },
+  { id: 'JGwWNGJdvx8', title: 'Raate Diya Butake — Pawan Singh, Amrapali Dubey', channel: 'Wave Music Express', thumbnail: 'https://i.ytimg.com/vi/JGwWNGJdvx8/hqdefault.jpg', duration: 255, views: 610000000 },
+  { id: 'kJQP7kiw5Fk', title: 'Palang Sagwan Ke — Khesari Lal Yadav, Amrapali Dubey', channel: 'T-Series Hamaar Bhojpuri', thumbnail: 'https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg', duration: 220, views: 340000000 },
 ];
 
 const SCROLL_VARIATIONS = [
