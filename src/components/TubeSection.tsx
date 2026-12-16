@@ -17,14 +17,21 @@ import type { SearchSort } from '@/lib/youtube';
 interface TubeSectionProps {
   query: string;
   sort: SearchSort;
+  isFullscreenOpen?: boolean;
   onSelectQuery: (query: string) => void;
   onExpandFull?: () => void;
 }
 
 const PULL_THRESHOLD = 72;
 
-export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }: TubeSectionProps) {
-  const { items, source, retry, hasMore, loadingMore, loadMore } = useVideoFeed(query, sort);
+export default function TubeSection({
+  query,
+  sort,
+  isFullscreenOpen = false,
+  onSelectQuery,
+  onExpandFull,
+}: TubeSectionProps) {
+  const { items, source, retry, hasMore, loadingMore, loadMore, appendRelatedFor } = useVideoFeed(query, sort);
   const player = usePlayer();
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -37,20 +44,22 @@ export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }
 
   useEffect(() => {
     inlineAudioRef.current = inlineAudioOnly;
-    window.__GRB_VIDEO_MODE__ = Boolean(player.track && !inlineAudioOnly);
-  }, [inlineAudioOnly, player.track]);
+    if (!isFullscreenOpen) {
+      window.__GRB_VIDEO_MODE__ = Boolean(player.track && !inlineAudioOnly);
+    }
+  }, [inlineAudioOnly, player.track, isFullscreenOpen]);
 
-  // Reset to Video mode whenever a new song is tapped
   useEffect(() => {
     if (player.track?.id) {
       setInlineAudioOnly(false);
-      window.__GRB_VIDEO_MODE__ = true;
+      if (!isFullscreenOpen) {
+        window.__GRB_VIDEO_MODE__ = true;
+      }
     } else {
       window.__GRB_VIDEO_MODE__ = false;
     }
   }, [player.track?.id]);
 
-  // Automatically convert to background Audio when Power button is pressed
   useEffect(() => {
     const switchToAudioOnLock = () => {
       if (!inlineAudioRef.current) {
@@ -147,6 +156,11 @@ export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }
     setPullDistance(0);
   };
 
+  const handlePlaySong = (picked: (typeof items)[number]) => {
+    player.play(picked, items);
+    void appendRelatedFor(picked);
+  };
+
   return (
     <div
       ref={containerRef}
@@ -172,8 +186,7 @@ export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }
         </div>
       )}
 
-      {/* Sticky Inline Video Player pinned right at the top of the list */}
-      {player.track && (
+      {player.track && !isFullscreenOpen && (
         <div className="sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl">
           <div className="relative aspect-video w-full bg-black">
             {!inlineAudioOnly ? (
@@ -235,6 +248,9 @@ export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }
                 onClick={() => {
                   setInlineAudioOnly(true);
                   window.__GRB_VIDEO_MODE__ = false;
+                  if (!player.isPlaying) {
+                    player.togglePlayPause();
+                  }
                   window.dispatchEvent(new Event('grb-force-audio'));
                 }}
                 className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${
@@ -314,7 +330,7 @@ export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }
             nowPlaying={player.track}
             upNext={player.upNext}
             queueLoading={player.queueLoading}
-            onPlay={(item) => player.play(item, items)}
+            onPlay={handlePlaySong}
           />
         )}
         {source === 'loading' && (
@@ -337,7 +353,7 @@ export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }
 
         {source !== 'loading' &&
           items.map((item) => (
-            <VideoCard key={item.id} item={item} onPlay={(picked) => player.play(picked, items)} />
+            <VideoCard key={item.id} item={item} onPlay={handlePlaySong} />
           ))}
 
         {source !== 'loading' && hasMore && (
