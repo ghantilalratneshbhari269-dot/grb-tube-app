@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronsDown, Heart, Loader2, RefreshCw, Share2, Volume2, VolumeX, Zap } from 'lucide-react';
+import { ChevronDown, ChevronsDown, Heart, Loader2, RefreshCw, Share2, Volume2, VolumeX, Zap } from 'lucide-react';
 import { fetchStreamLinks, searchVideos, type FeedItem } from '@/lib/youtube';
 import { usePlayer } from '@/context/playerContext';
 
@@ -8,6 +8,8 @@ const SHORTS_QUERIES = [
   'Hindi Bollywood shorts 2026 #shorts',
   'Bhojpuri Hindi dance reel #shorts',
   'Trending viral shorts 2026 #shorts',
+  'Bhojpuri status 30 second #shorts',
+  'Hindi comedy shayari reel #shorts',
 ];
 
 function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
@@ -51,28 +53,38 @@ export default function ShortsSection() {
     }
   }, []);
 
+  // Fetch multiple short queries in parallel so at least 15-30 genuine shorts are always queued
   const loadShorts = async (append = false) => {
     if (!append) setLoading(true);
     try {
-      const q = SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length];
-      queryIdxRef.current += 1;
-
-      const raw = await searchVideos(q, 'relevance');
-      let genuine = filterGenuineShorts(raw);
-
-      if (genuine.length < 5) {
-        const nextQ = SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length];
+      const batchQueries: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        batchQueries.push(SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length]);
         queryIdxRef.current += 1;
-        const extra = await searchVideos(nextQ, 'date');
-        const extraGenuine = filterGenuineShorts(extra);
-        const seen = new Set(genuine.map((v) => v.id));
-        genuine = [...genuine, ...extraGenuine.filter((v) => !seen.has(v.id))];
+      }
+
+      const results = await Promise.allSettled(
+        batchQueries.map((q) => searchVideos(q, append ? 'date' : 'relevance'))
+      );
+
+      const combined: FeedItem[] = [];
+      const seen = new Set<string>();
+
+      for (const res of results) {
+        if (res.status !== 'fulfilled') continue;
+        const genuine = filterGenuineShorts(res.value);
+        for (const item of genuine) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            combined.push(item);
+          }
+        }
       }
 
       setShorts((prev) => {
-        if (!append) return genuine;
+        if (!append) return combined;
         const existing = new Set(prev.map((i) => i.id));
-        return [...prev, ...genuine.filter((i) => !existing.has(i.id))];
+        return [...prev, ...combined.filter((i) => !existing.has(i.id))];
       });
 
       if (!append) {
@@ -107,7 +119,10 @@ export default function ShortsSection() {
     const el = feedRef.current;
     if (!el || el.clientHeight === 0 || advancingRef.current) return;
     const nextIdx = activeIndex + 1;
-    if (nextIdx >= shorts.length) return;
+    if (nextIdx >= shorts.length) {
+      if (!loading) void loadShorts(true);
+      return;
+    }
 
     advancingRef.current = true;
     el.scrollTo({
@@ -115,14 +130,15 @@ export default function ShortsSection() {
       behavior: 'smooth',
     });
     setActiveIndex(nextIdx);
-    if (nextIdx >= shorts.length - 3 && !loading) {
+    if (nextIdx >= shorts.length - 4 && !loading) {
       void loadShorts(true);
     }
     setTimeout(() => {
       advancingRef.current = false;
-    }, 900);
+    }, 800);
   }, [activeIndex, shorts.length, loading]);
 
+  // Auto-advance timer for iframe embeds (native <video> uses its own exact onEnded)
   useEffect(() => {
     if (!autoNext || shorts.length === 0) return;
     const currentItem = shorts[activeIndex];
@@ -134,7 +150,7 @@ export default function ShortsSection() {
     const durSec = currentItem.duration && currentItem.duration > 3 ? currentItem.duration : 30;
     const timer = setTimeout(() => {
       scrollToNextShort();
-    }, (durSec + 2) * 1000);
+    }, (durSec + 1.5) * 1000);
 
     return () => clearTimeout(timer);
   }, [activeIndex, autoNext, shorts, streamMap, scrollToNextShort]);
@@ -145,7 +161,7 @@ export default function ShortsSection() {
     const nextIndex = Math.round(el.scrollTop / el.clientHeight);
     if (nextIndex !== activeIndex && nextIndex >= 0 && nextIndex < shorts.length) {
       setActiveIndex(nextIndex);
-      if (nextIndex >= shorts.length - 3 && !loading) {
+      if (nextIndex >= shorts.length - 4 && !loading) {
         void loadShorts(true);
       }
     }
@@ -175,9 +191,16 @@ export default function ShortsSection() {
   return (
     <div className="relative flex h-full w-full flex-col bg-black">
       <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/35 to-transparent px-3.5 py-3">
-        <span className="pointer-events-auto flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
-          <Zap className="h-3 w-3 fill-white" /> SHORTS
-        </span>
+        <div className="pointer-events-auto flex items-center gap-2">
+          <span className="flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
+            <Zap className="h-3 w-3 fill-white" /> SHORTS
+          </span>
+          {shorts.length > 0 && (
+            <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-zinc-200 backdrop-blur-sm">
+              {activeIndex + 1} / {shorts.length}
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => void loadShorts(false)}
@@ -268,7 +291,7 @@ export default function ShortsSection() {
                   </div>
                 )}
 
-                <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-3.5">
+                <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-3">
                   <button
                     type="button"
                     onClick={() => toggleLike(item.id)}
@@ -293,6 +316,17 @@ export default function ShortsSection() {
                       <ChevronsDown className="h-5 w-5" />
                     </span>
                     <span className="text-[10px] font-bold">{autoNext ? 'Auto ON' : 'Auto OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={scrollToNextShort}
+                    className="flex flex-col items-center gap-1 text-white active:scale-90"
+                  >
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
+                      <ChevronDown className="h-5 w-5 text-white" />
+                    </span>
+                    <span className="text-[10px] font-bold">अगला</span>
                   </button>
 
                   <button
@@ -337,4 +371,3 @@ export default function ShortsSection() {
     </div>
   );
 }
-
