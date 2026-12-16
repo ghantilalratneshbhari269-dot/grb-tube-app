@@ -53,6 +53,39 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Set Auto-Increment Version Code & Optional Release Signing
+        env:
+          KEYSTORE_B64: ${{ secrets.GRB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.GRB_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.GRB_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.GRB_KEY_PASS }}
+        run: |
+          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/g" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/g" android/app/build.gradle
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/grb-release.keystore
+            cat << EOF >> android/app/build.gradle
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("grb-release.keystore")
+                      storePassword "$KEYSTORE_PASS"
+                      keyAlias "$KEY_ALIAS"
+                      keyPassword "$KEY_PASS"
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+          fi
+
       - name: Use Google Maven Mirror to prevent 429 rate limits
         run: |
           sed -i 's|mavenCentral()|maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }\n        mavenCentral()|g' android/build.gradle
@@ -64,7 +97,7 @@ jobs:
         run: |
           sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />|' android/app/src/main/AndroidManifest.xml
 
-      - name: Keep WebView & YouTube Alive in Background
+      - name: Keep Audio Alive & Notify Shorts on Background
         run: |
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
           cat << 'EOF' > "$MAIN_ACT"
@@ -110,7 +143,18 @@ jobs:
                       wv.onResume();
                       wv.resumeTimers();
                       wv.evaluateJavascript(
-                          "window.dispatchEvent(new Event('grb-power-lock'));",
+                          "window.dispatchEvent(new Event('grb-power-lock'));window.dispatchEvent(new Event('grb-app-bg'));",
+                          null
+                      );
+                  }
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  if (this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().evaluateJavascript(
+                          "window.dispatchEvent(new Event('grb-app-fg'));",
                           null
                       );
                   }
@@ -119,6 +163,12 @@ jobs:
               @Override
               public void onWindowFocusChanged(boolean hasFocus) {
                   super.onWindowFocusChanged(true);
+                  if (!hasFocus && this.bridge != null && this.bridge.getWebView() != null) {
+                      this.bridge.getWebView().evaluateJavascript(
+                          "window.dispatchEvent(new Event('grb-app-bg'));",
+                          null
+                      );
+                  }
               }
 
               @Override
@@ -143,12 +193,21 @@ jobs:
           }
           EOF
 
-      - name: Build Debug APK & Version File
+      - name: Build APK & Version File
+        env:
+          KEYSTORE_B64: ${{ secrets.GRB_KEYSTORE_BASE64 }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/GRB-Tube-latest.apk
+          if [ -n "$KEYSTORE_B64" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/GRB-Tube-latest.apk
+            mkdir -p app/build/outputs/apk/debug
+            cp app/build/outputs/apk/release/GRB-Tube-latest.apk app/build/outputs/apk/debug/GRB-Tube-latest.apk
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/GRB-Tube-latest.apk
+          fi
           cd ..
           printf '{"build":%s,"apkUrl":"https://github.com/ghantilalratneshbihari269-dot/grb-tube-app/releases/download/latest-apk/GRB-Tube-latest.apk"}\n' "${{ github.run_number }}" > version.json
 
@@ -169,3 +228,4 @@ jobs:
           files: |
             android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
             version.json
+
