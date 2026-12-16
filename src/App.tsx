@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import AppHeader from '@/components/AppHeader';
 import SearchBar from '@/components/SearchBar';
 import SectionTabs from '@/components/SectionTabs';
 import SortFilterBar from '@/components/SortFilterBar';
 import BottomNav from '@/components/BottomNav';
 import FullscreenPlayer from '@/components/FullscreenPlayer';
-import MiniPlayer from '@/components/MiniPlayer';
 import TubeSection from '@/components/TubeSection';
 import GramSection from '@/components/GramSection';
 import StudioSection from '@/components/StudioSection';
@@ -23,23 +22,11 @@ function AppShell() {
   const [sort, setSort] = useState<SearchSort>('relevance');
   const [expanded, setExpanded] = useState(false);
   const player = usePlayer();
-  const lastOpenedTrackIdRef = useRef<string | null>(null);
 
-  // Automatically open fullscreen video player whenever a new song is tapped from the list
   useEffect(() => {
-    const currentId = player.track?.id ?? null;
-    if (!currentId) {
-      lastOpenedTrackIdRef.current = null;
-      setExpanded(false);
-      return;
-    }
-    if (currentId !== lastOpenedTrackIdRef.current) {
-      lastOpenedTrackIdRef.current = currentId;
-      setExpanded(true);
-    }
-  }, [player.track?.id]);
+    if (!player.track) setExpanded(false);
+  }, [player.track]);
 
-  // Let the phone's Back button minimize the player instead of leaving the app.
   useEffect(() => {
     if (!expanded) return;
     window.history.pushState({ grbPlayer: 'expanded' }, '');
@@ -69,26 +56,20 @@ function AppShell() {
       {searchOpen && <SortFilterBar value={sort} onChange={setSort} />}
       <SectionTabs active={section} onChange={setSection} />
 
-      <main className="no-scrollbar flex-1 overflow-y-auto pb-40">
+      <main className="no-scrollbar flex-1 overflow-y-auto pb-24">
         {section === 'tube' && (
-          <TubeSection query={feedQuery} sort={sort} onSelectQuery={setFeedQuery} />
+          <TubeSection
+            query={feedQuery}
+            sort={sort}
+            onSelectQuery={setFeedQuery}
+            onExpandFull={() => setExpanded(true)}
+          />
         )}
         {section === 'gram' && <GramSection />}
         {section === 'studio' && <StudioSection />}
         {section === 'profile' && <ProfileSection />}
       </main>
 
-      <MiniPlayer
-        track={player.track}
-        status={player.status}
-        isPlaying={player.isPlaying}
-        canSkip={player.canSkip}
-        onToggle={player.togglePlayPause}
-        onPrevious={player.playPrevious}
-        onNext={player.playNext}
-        onClose={player.close}
-        onExpand={() => setExpanded(true)}
-      />
       {expanded && player.track && (
         <FullscreenPlayer
           track={player.track}
