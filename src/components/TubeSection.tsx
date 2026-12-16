@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
-import { Loader2, RefreshCw, RotateCw } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCw, Tv, Music, X, Maximize2 } from 'lucide-react';
 import UpNextPanel from '@/components/UpNextPanel';
 import VideoCard from '@/components/VideoCard';
 import {
@@ -18,11 +18,12 @@ interface TubeSectionProps {
   query: string;
   sort: SearchSort;
   onSelectQuery: (query: string) => void;
+  onExpandFull?: () => void;
 }
 
 const PULL_THRESHOLD = 72;
 
-export default function TubeSection({ query, sort, onSelectQuery }: TubeSectionProps) {
+export default function TubeSection({ query, sort, onSelectQuery, onExpandFull }: TubeSectionProps) {
   const { items, source, retry, hasMore, loadingMore, loadMore } = useVideoFeed(query, sort);
   const player = usePlayer();
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -31,6 +32,47 @@ export default function TubeSection({ query, sort, onSelectQuery }: TubeSectionP
 
   const [pullDistance, setPullDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [inlineAudioOnly, setInlineAudioOnly] = useState(false);
+  const inlineAudioRef = useRef(inlineAudioOnly);
+
+  useEffect(() => {
+    inlineAudioRef.current = inlineAudioOnly;
+    window.__GRB_VIDEO_MODE__ = Boolean(player.track && !inlineAudioOnly);
+  }, [inlineAudioOnly, player.track]);
+
+  // Reset to Video mode whenever a new song is tapped
+  useEffect(() => {
+    if (player.track?.id) {
+      setInlineAudioOnly(false);
+      window.__GRB_VIDEO_MODE__ = true;
+    } else {
+      window.__GRB_VIDEO_MODE__ = false;
+    }
+  }, [player.track?.id]);
+
+  // Automatically convert to background Audio when Power button is pressed
+  useEffect(() => {
+    const switchToAudioOnLock = () => {
+      if (!inlineAudioRef.current) {
+        setInlineAudioOnly(true);
+      }
+      window.__GRB_VIDEO_MODE__ = false;
+      window.dispatchEvent(new Event('grb-force-audio'));
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        switchToAudioOnLock();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('grb-power-lock', switchToAudioOnLock);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('grb-power-lock', switchToAudioOnLock);
+    };
+  }, []);
 
   const isBhojpuriMix = query === DEFAULT_FEED_QUERY || BHOJPURI_FRESH_MIXES.includes(query);
   const isHindiMix = HINDI_FRESH_MIXES.includes(query);
@@ -127,6 +169,100 @@ export default function TubeSection({ query, sort, onSelectQuery }: TubeSectionP
               ? 'छोड़ें — नए गाने लाने के लिए'
               : 'नए गाने लाने के लिए नीचे खींचें'}
           </span>
+        </div>
+      )}
+
+      {/* Sticky Inline Video Player pinned right at the top of the list */}
+      {player.track && (
+        <div className="sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl">
+          <div className="relative aspect-video w-full bg-black">
+            {!inlineAudioOnly ? (
+              <iframe
+                key={player.track.id}
+                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(player.track.id)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&controls=1`}
+                title={player.track.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                allowFullScreen
+                className="h-full w-full border-0 bg-black"
+              />
+            ) : (
+              <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
+                <img
+                  src={player.track.thumbnail || `https://i.ytimg.com/vi/${player.track.id}/hqdefault.jpg`}
+                  alt={player.track.title}
+                  className="h-full w-full object-cover opacity-55"
+                />
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/50 px-4 text-center">
+                  <span className="rounded-full bg-cyan-400 px-3 py-1 text-[11px] font-black text-black">
+                    🎵 बैकग्राउंड ऑडियो चालू है
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlineAudioOnly(false);
+                      window.__GRB_VIDEO_MODE__ = true;
+                    }}
+                    className="rounded-full bg-red-600 px-3.5 py-1 text-[11px] font-bold text-white active:scale-95"
+                  >
+                    वीडियो वापस चलाएँ
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 bg-[#0d0d0d] px-2.5 py-1.5">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-bold text-white">{player.track.title}</p>
+              <p className="truncate text-[10px] text-zinc-400">{player.track.channel}</p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineAudioOnly(false);
+                  window.__GRB_VIDEO_MODE__ = true;
+                }}
+                className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${
+                  !inlineAudioOnly ? 'bg-red-600 text-white' : 'bg-[#1c1c1c] text-zinc-300'
+                }`}
+              >
+                <Tv className="h-3 w-3" /> वीडियो
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineAudioOnly(true);
+                  window.__GRB_VIDEO_MODE__ = false;
+                  window.dispatchEvent(new Event('grb-force-audio'));
+                }}
+                className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${
+                  inlineAudioOnly ? 'bg-cyan-400 text-black' : 'bg-[#1c1c1c] text-zinc-300'
+                }`}
+              >
+                <Music className="h-3 w-3" /> ऑडियो
+              </button>
+              {onExpandFull && (
+                <button
+                  type="button"
+                  onClick={onExpandFull}
+                  aria-label="Fullscreen"
+                  className="rounded-full bg-[#1c1c1c] p-1.5 text-zinc-300 hover:text-white"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={player.close}
+                aria-label="Close video"
+                className="rounded-full bg-[#1c1c1c] p-1.5 text-zinc-300 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
