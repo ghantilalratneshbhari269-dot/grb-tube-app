@@ -8,42 +8,41 @@ const FOLLOWED_CHANNELS_KEY = 'grb_followed_channels_v1';
 const MAX_SEEN_HISTORY = 1500;
 const KEEP_PREVIOUS_COUNT = 2;
 
+// Strictly Original Indian (Bhojpuri, Hindi, Punjabi) official labels & creator shorts
 const SHORTS_TOPICS = [
-  'Bhojpuri new shorts 2026 #shorts',
-  'Hindi Bollywood trending shorts #shorts',
-  'Pawan Singh Khesari Lal shorts #shorts',
-  'Desi kalakar anime edit #shorts',
-  'Punjabi hit reel song 2026 #shorts',
-  'Bhojpuri DJ remix status #shorts',
-  'Hindi romantic status 30 sec #shorts',
-  'Viral dance reel India 2026 #shorts',
-  'Bhojpuri sad shayari status #shorts',
-  'Bollywood action attitude edit #shorts',
-  'New Bhojpuri arkestra dance #shorts',
-  'Hindi comedy viral reel #shorts',
-  'Anime AMV phonk edit #shorts',
-  'Bhojpuri holi chaita short #shorts',
-  'Latest Hindi lofi status #shorts',
-  'Shilpi Raj Neelkamal Singh shorts #shorts',
-  'Arijit Singh Jubin Nautiyal shorts #shorts',
-  'Trending reels songs 2026 #shorts',
-  'Bhojpuri love story short #shorts',
-  'Desi village comedy short #shorts',
-  'Superhit Bhojpuri dialogue #shorts',
-  'Bollywood retro remix short #shorts',
-  'Indian street dance viral #shorts',
-  'Bhojpuri workout gym status #shorts',
+  'Wave Music Bhojpuri official #shorts',
+  'Worldwide Records Bhojpuri #shorts',
+  'Saregama Hum Bhojpuri #shorts',
+  'T-Series Hamaar Bhojpuri #shorts',
+  'Pawan Singh official #shorts',
+  'Khesari Lal Yadav official #shorts',
+  'Shilpi Raj Bhojpuri #shorts',
+  'Neelkamal Singh Bhojpuri #shorts',
+  'Ritesh Pandey Bhojpuri #shorts',
+  'Arvind Akela Kallu #shorts',
+  'Bhojpuri new song 2026 #shorts',
+  'T-Series Hindi official #shorts',
+  'Sony Music India #shorts',
+  'Zee Music Company #shorts',
+  'Arijit Singh Hindi song #shorts',
+  'Jubin Nautiyal official #shorts',
+  'Hindi Bollywood new song 2026 #shorts',
+  'Speed Records Punjabi #shorts',
+  'White Hill Music Punjabi #shorts',
+  'Diljit Dosanjh Karan Aujla #shorts',
+  'Bhojpuri arkestra dance India #shorts',
+  'Bhojpuri shayari status India #shorts',
+  'Desi Hindi comedy India #shorts',
+  'Haryanvi new song 2026 #shorts',
 ];
 
 const QUERY_MODIFIERS = [
   '',
   'latest 2026',
-  'trending now',
-  'viral video',
-  'new release',
+  'official',
+  'new song',
+  'trending India',
   'superhit',
-  'best reel',
-  'official short',
 ];
 
 function getSeenIds(): Set<string> {
@@ -89,13 +88,28 @@ function saveFollowedChannels(channels: string[]) {
 }
 
 function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
-  const longTitlePattern =
-    /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full movie|episode)/i;
+  const longOrFakePattern =
+    /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full movie|episode|reupload|compilation|reaction video|teaser reaction|part\s*\d+\s*of\s*\d+)/i;
+
+  // Reject non-Indian foreign scripts (Cyrillic/Russian, Arabic, CJK, Hangul, Thai)
+  const foreignScriptPattern = /[\u0400-\u04FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0E00-\u0E7F]/;
+
+  // Require Devanagari/Gurmukhi or recognizable Indian music/creator context
+  const indianContextPattern =
+    /([\u0900-\u097F\u0A00-\u0A7F]|bhojpuri|hindi|punjabi|haryanvi|desi|india|indian|bollywood|pawan|khesari|shilpi|neelkamal|ritesh|kallu|amrapali|akanksha|kajal|nirahua|manoj|arijit|jubin|neha|badshah|diljit|karan|sidhu|wave music|worldwide|saregama|t-series|zee music|sony music|speed records|tips|yrf|grb|bihar|up|punjab|patna|dj|geet|gana|pyar|dil|jaan|saajan|piya|holi|chaita|vivah|shaadi|shayari)/i;
 
   return items.filter((item) => {
     const dur = typeof item.duration === 'number' ? item.duration : 0;
     if (dur < 4 || dur > 65) return false;
-    if (longTitlePattern.test(item.title)) return false;
+
+    const title = (item.title || '').trim();
+    const channel = (item.channel || '').trim();
+    if (!title || !channel || channel.toLowerCase() === 'unknown') return false;
+
+    if (longOrFakePattern.test(title) || longOrFakePattern.test(channel)) return false;
+    if (foreignScriptPattern.test(title) || foreignScriptPattern.test(channel)) return false;
+    if (!indianContextPattern.test(`${title} ${channel}`)) return false;
+
     return true;
   });
 }
@@ -148,7 +162,7 @@ export default function ShortsSection() {
     }
   }, []);
 
-  // Stop Shorts immediately on ANY app switch, minimize, blur, or screen lock
+  // Stop Shorts immediately on ANY app switch, minimize, blur, or Android onPause signal
   useEffect(() => {
     const pauseShorts = () => {
       setIsAppVisible(false);
@@ -176,6 +190,8 @@ export default function ShortsSection() {
     window.addEventListener('pagehide', pauseShorts);
     window.addEventListener('focus', resumeShorts);
     window.addEventListener('pageshow', resumeShorts);
+    window.addEventListener('grb-app-bg', pauseShorts);
+    window.addEventListener('grb-app-fg', resumeShorts);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -183,6 +199,8 @@ export default function ShortsSection() {
       window.removeEventListener('pagehide', pauseShorts);
       window.removeEventListener('focus', resumeShorts);
       window.removeEventListener('pageshow', resumeShorts);
+      window.removeEventListener('grb-app-bg', pauseShorts);
+      window.removeEventListener('grb-app-fg', resumeShorts);
     };
   }, []);
 
@@ -435,17 +453,17 @@ export default function ShortsSection() {
       {loading && shorts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-zinc-300">
           <Loader2 className="h-7 w-7 animate-spin text-red-500" />
-          <p>नए Shorts लोड हो रहे हैं...</p>
+          <p>ओरिजिनल Shorts लोड हो रहे हैं...</p>
         </div>
       ) : shorts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-zinc-300">
-          <p>अभी कोई नया Short वीडियो नहीं मिला।</p>
+          <p>अभी कोई नया ओरिजिनल Short वीडियो नहीं मिला।</p>
           <button
             type="button"
             onClick={() => void loadShorts(false)}
             className="rounded-full bg-red-600 px-4 py-1.5 text-xs font-bold text-white active:scale-95"
           >
-            नए Shorts खोजें
+            ओरिजिनल Shorts खोजें
           </button>
         </div>
       ) : (
