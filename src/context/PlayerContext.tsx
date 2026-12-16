@@ -146,6 +146,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
     const onPlay = () => {
       if (!usingNativeAudioRef.current) return;
+      if (window.__GRB_VIDEO_MODE__) {
+        audio.pause();
+        return;
+      }
       setStatus('ready');
       setIsPlaying(true);
       const current = currentItemRef.current;
@@ -155,10 +159,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
     const onPause = () => {
       if (!usingNativeAudioRef.current) return;
-      if (document.hidden && !userPausedRef.current) {
+      if (document.hidden && !userPausedRef.current && !window.__GRB_VIDEO_MODE__) {
         audio.play().catch(() => {});
         setTimeout(() => {
-          if (!userPausedRef.current) audio.play().catch(() => {});
+          if (!userPausedRef.current && !window.__GRB_VIDEO_MODE__) audio.play().catch(() => {});
         }, 120);
         return;
       }
@@ -181,7 +185,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     };
 
     const onVisibilityChange = () => {
-      if (document.hidden && !userPausedRef.current) {
+      if (document.hidden && !userPausedRef.current && !window.__GRB_VIDEO_MODE__) {
         if (usingNativeAudioRef.current && audio.src && audio.paused) {
           audio.play().catch(() => {});
         } else if (!usingNativeAudioRef.current && playerRef.current) {
@@ -212,6 +216,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   useEffect(() => {
     const timer = setInterval(() => {
+      if (window.__GRB_VIDEO_MODE__) {
+        const audio = audioRef.current;
+        if (audio && !audio.paused) audio.pause();
+        return;
+      }
       if (usingNativeAudioRef.current) {
         const audio = audioRef.current;
         if (audio && !userPausedRef.current) {
@@ -317,6 +326,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const playWithYtFallback = useCallback(
     async (item: FeedItem, requestId: number) => {
       usingNativeAudioRef.current = false;
+      if (window.__GRB_VIDEO_MODE__) {
+        setStatus('ready');
+        setIsPlaying(false);
+        return;
+      }
       const readyPlayer = playerRef.current;
       if (readyPlayer) {
         try {
@@ -330,7 +344,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
       try {
         const player = await ensurePlayerReady();
-        if (requestId !== requestIdRef.current) return;
+        if (requestId !== requestIdRef.current || window.__GRB_VIDEO_MODE__) return;
         player.loadVideoById(item.id);
         player.playVideo();
       } catch {
@@ -370,7 +384,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
       void ensureRelated();
 
-      // Fetch direct server audio first so lock-screen / power button playback never stops
+      // Preload server audio stream so it is ready immediately on power lock or Audio switch
       const links = item.audioUrl
         ? { audioUrl: item.audioUrl, videoUrl: null }
         : await fetchStreamLinks(item.id);
@@ -380,6 +394,13 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         try {
           usingNativeAudioRef.current = true;
           audioRef.current.src = links.audioUrl;
+          // If Video Mode is currently active, keep background audio paused so there is NO double audio!
+          if (window.__GRB_VIDEO_MODE__) {
+            userPausedRef.current = true;
+            setStatus('ready');
+            setIsPlaying(false);
+            return;
+          }
           await audioRef.current.play();
           return;
         } catch {
@@ -423,11 +444,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     }
     if (usingNativeAudioRef.current && audioRef.current) {
       audioRef.current.currentTime = 0;
-      audioRef.current.play().catch(() => {});
+      if (!window.__GRB_VIDEO_MODE__) audioRef.current.play().catch(() => {});
       return;
     }
     const player = playerRef.current;
-    if (player) {
+    if (player && !window.__GRB_VIDEO_MODE__) {
       try {
         player.seekTo(0, true);
         player.playVideo();
@@ -441,7 +462,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   useEffect(() => {
     stateHandlerRef.current = (state: number) => {
-      if (usingNativeAudioRef.current) return;
+      if (usingNativeAudioRef.current || window.__GRB_VIDEO_MODE__) return;
       if (state === 1) {
         setStatus('ready');
         setIsPlaying(true);
@@ -493,7 +514,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       if (!audioRef.current.paused) {
         userPausedRef.current = true;
         audioRef.current.pause();
-      } else {
+      } else if (!window.__GRB_VIDEO_MODE__) {
         userPausedRef.current = false;
         audioRef.current.play().catch(() => {});
       }
@@ -506,7 +527,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     if (state === 1 || state === 3) {
       userPausedRef.current = true;
       player.pauseVideo();
-    } else {
+    } else if (!window.__GRB_VIDEO_MODE__) {
       userPausedRef.current = false;
       player.playVideo();
     }
@@ -535,8 +556,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         () => {
           userPausedRef.current = false;
           if (usingNativeAudioRef.current && audioRef.current) {
-            audioRef.current.play().catch(() => {});
-          } else {
+            if (!window.__GRB_VIDEO_MODE__) audioRef.current.play().catch(() => {});
+          } else if (!window.__GRB_VIDEO_MODE__) {
             playerRef.current?.playVideo();
           }
         },
@@ -586,6 +607,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const close = useCallback(() => {
     userPausedRef.current = true;
     usingNativeAudioRef.current = false;
+    window.__GRB_VIDEO_MODE__ = false;
     requestIdRef.current++;
     queueRef.current = [];
     currentItemRef.current = null;
