@@ -16,6 +16,7 @@ import { usePlayer } from '@/context/playerContext';
 import { DEFAULT_FEED_QUERY } from '@/data/feed';
 import { SECTIONS, type SectionId } from '@/data/sections';
 import type { SearchSort } from '@/lib/youtube';
+import GrbAiScreen from '@/ai/GrbAiScreen';
 
 function AppShell() {
   const [section, setSection] = useState<SectionId>('tube');
@@ -23,6 +24,7 @@ function AppShell() {
   const [feedQuery, setFeedQuery] = useState(DEFAULT_FEED_QUERY);
   const [sort, setSort] = useState<SearchSort>('relevance');
   const [expanded, setExpanded] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const player = usePlayer();
 
   useEffect(() => {
@@ -45,6 +47,11 @@ function AppShell() {
   const handleSearch = (query: string) => {
     setFeedQuery(query);
     setSection('tube');
+  };
+
+  const handleAiPlaySong = (query: string) => {
+    setAiOpen(false);
+    handleSearch(query);
   };
 
   const isShorts = section === 'shorts';
@@ -80,6 +87,35 @@ function AppShell() {
         {section === 'studio' && <StudioSection />}
         {section === 'profile' && <ProfileSection />}
       </main>
+
+      {/* Floating GRB AI Button */}
+      {!aiOpen && (
+        <button
+          onClick={() => setAiOpen(true)}
+          className="fixed bottom-20 right-4 z-40 flex items-center gap-1.5 rounded-full bg-gradient-to-r from-red-600 via-amber-500 to-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-950/60 active:scale-95"
+          aria-label="Open GRB AI"
+        >
+          <span>🤖</span>
+          <span>GRB AI</span>
+        </button>
+      )}
+
+      {/* GRB AI Full Overlay Screen */}
+      {aiOpen && (
+        <div className="fixed inset-0 z-50 mx-auto flex max-w-md flex-col bg-slate-950">
+          <div className="flex items-center justify-end bg-slate-900 px-3 py-1.5 border-b border-slate-800">
+            <button
+              onClick={() => setAiOpen(false)}
+              className="rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-red-600"
+            >
+              ✕ बंद करें
+            </button>
+          </div>
+          <div className="flex-1 overflow-hidden">
+            <GrbAiScreen onPlaySongQuery={handleAiPlaySong} />
+          </div>
+        </div>
+      )}
 
       {expanded && player.track && (
         <FullscreenPlayer
