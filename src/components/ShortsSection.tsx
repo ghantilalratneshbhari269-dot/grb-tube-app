@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronsDown, Heart, Loader2, RefreshCw, Share2, Volume2, VolumeX, Zap } from 'lucide-react';
+import { ChevronsDown, Heart, Loader2, RefreshCw, Share2, Volume2, VolumeX, Zap } from 'lucide-react';
 import { fetchStreamLinks, searchVideos, type FeedItem } from '@/lib/youtube';
 import { usePlayer } from '@/context/playerContext';
+
+const SEEN_STORAGE_KEY = 'grb_seen_shorts_v1';
 
 const SHORTS_QUERIES = [
   'Bhojpuri shorts video 2026 #shorts',
@@ -10,7 +12,44 @@ const SHORTS_QUERIES = [
   'Trending viral shorts 2026 #shorts',
   'Bhojpuri status 30 second #shorts',
   'Hindi comedy shayari reel #shorts',
+  'Pawan Singh Khesari Lal shorts #shorts',
+  'New Bhojpuri reel song 2026 #shorts',
+  'Bollywood romantic short video #shorts',
+  'Desi dance viral short #shorts',
+  'Bhojpuri sad status #shorts',
+  'Hindi attitude shayari short #shorts',
 ];
+
+const EXTRA_VARIATIONS = [
+  'new today',
+  'trending now',
+  'viral 2026',
+  'latest reel',
+  'superhit',
+  'best status',
+];
+
+function getSeenIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SEEN_STORAGE_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function markIdSeen(id: string) {
+  try {
+    const seen = getSeenIds();
+    seen.add(id);
+    const trimmed = Array.from(seen).slice(-400);
+    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
   const longTitlePattern =
@@ -24,6 +63,15 @@ function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
   });
 }
 
+function shuffleItems<T>(list: T[]): T[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 function formatSeconds(sec?: number): string {
   if (!sec || sec <= 0) return '';
   const m = Math.floor(sec / 60);
@@ -35,16 +83,19 @@ export default function ShortsSection() {
   const player = usePlayer();
   const [shorts, setShorts] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
+  const [isAppVisible, setIsAppVisible] = useState(true);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [streamMap, setStreamMap] = useState<Record<string, string | 'embed'>>({});
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const advancingRef = useRef(false);
-  const queryIdxRef = useRef(0);
+  const queryIdxRef = useRef(Math.floor(Math.random() * SHORTS_QUERIES.length));
+  const fetchingRef = useRef(false);
 
   useEffect(() => {
     window.__GRB_VIDEO_MODE__ = true;
@@ -53,38 +104,72 @@ export default function ShortsSection() {
     }
   }, []);
 
-  // Fetch multiple short queries in parallel so at least 15-30 genuine shorts are always queued
-  const loadShorts = async (append = false) => {
-    if (!append) setLoading(true);
+  // Pause Shorts immediately when user switches to another app (e.g. Gemini)
+  useEffect(() => {
+    const handleVisibility = () => {
+      const visible = !document.hidden;
+      setIsAppVisible(visible);
+      if (!visible && videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  // Always fetch fresh unseen shorts for infinite feed and refresh
+  const loadShorts = useCallback(async (append = false) => {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
+
     try {
+      const seenHistory = getSeenIds();
       const batchQueries: string[] = [];
       for (let i = 0; i < 3; i += 1) {
-        batchQueries.push(SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length]);
+        const base = SHORTS_QUERIES[queryIdxRef.current % SHORTS_QUERIES.length];
+        const variant = EXTRA_VARIATIONS[(queryIdxRef.current + i) % EXTRA_VARIATIONS.length];
         queryIdxRef.current += 1;
+        batchQueries.push(`${base} ${variant}`);
       }
 
+      const orders: Array<'relevance' | 'date' | 'viewCount'> = ['relevance', 'date', 'viewCount'];
       const results = await Promise.allSettled(
-        batchQueries.map((q) => searchVideos(q, append ? 'date' : 'relevance'))
+        batchQueries.map((q, idx) => searchVideos(q, orders[idx % orders.length]))
       );
 
-      const combined: FeedItem[] = [];
-      const seen = new Set<string>();
+      const freshUnseen: FeedItem[] = [];
+      const fallbackPool: FeedItem[] = [];
+      const localSeen = new Set<string>();
 
       for (const res of results) {
         if (res.status !== 'fulfilled') continue;
         const genuine = filterGenuineShorts(res.value);
         for (const item of genuine) {
-          if (!seen.has(item.id)) {
-            seen.add(item.id);
-            combined.push(item);
+          if (localSeen.has(item.id)) continue;
+          localSeen.add(item.id);
+          if (!seenHistory.has(item.id)) {
+            freshUnseen.push(item);
+          } else {
+            fallbackPool.push(item);
           }
         }
       }
 
+      const picked = shuffleItems(
+        freshUnseen.length >= 6 ? freshUnseen : [...freshUnseen, ...fallbackPool]
+      );
+
       setShorts((prev) => {
-        if (!append) return combined;
+        if (!append) return picked;
         const existing = new Set(prev.map((i) => i.id));
-        return [...prev, ...combined.filter((i) => !existing.has(i.id))];
+        const nextItems = picked.filter((i) => !existing.has(i.id));
+        return [...prev, ...nextItems];
       });
 
       if (!append) {
@@ -94,13 +179,28 @@ export default function ShortsSection() {
     } catch {
       // keep existing list
     } finally {
+      fetchingRef.current = false;
       setLoading(false);
+      setLoadingMore(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadShorts(false);
-  }, []);
+  }, [loadShorts]);
+
+  useEffect(() => {
+    const current = shorts[activeIndex];
+    if (current?.id && isAppVisible) {
+      markIdSeen(current.id);
+    }
+  }, [activeIndex, shorts, isAppVisible]);
+
+  useEffect(() => {
+    if (shorts.length > 0 && activeIndex >= shorts.length - 6) {
+      void loadShorts(true);
+    }
+  }, [activeIndex, shorts.length, loadShorts]);
 
   useEffect(() => {
     const targets = [shorts[activeIndex], shorts[activeIndex + 1]].filter(Boolean);
@@ -116,11 +216,12 @@ export default function ShortsSection() {
   }, [activeIndex, shorts, streamMap]);
 
   const scrollToNextShort = useCallback(() => {
+    if (!isAppVisible) return;
     const el = feedRef.current;
     if (!el || el.clientHeight === 0 || advancingRef.current) return;
     const nextIdx = activeIndex + 1;
     if (nextIdx >= shorts.length) {
-      if (!loading) void loadShorts(true);
+      void loadShorts(true);
       return;
     }
 
@@ -130,17 +231,14 @@ export default function ShortsSection() {
       behavior: 'smooth',
     });
     setActiveIndex(nextIdx);
-    if (nextIdx >= shorts.length - 4 && !loading) {
-      void loadShorts(true);
-    }
     setTimeout(() => {
       advancingRef.current = false;
     }, 800);
-  }, [activeIndex, shorts.length, loading]);
+  }, [activeIndex, shorts.length, loadShorts, isAppVisible]);
 
-  // Auto-advance timer for iframe embeds (native <video> uses its own exact onEnded)
+  // Auto-advance timer runs ONLY while the app is open on screen
   useEffect(() => {
-    if (!autoNext || shorts.length === 0) return;
+    if (!autoNext || !isAppVisible || shorts.length === 0) return;
     const currentItem = shorts[activeIndex];
     if (!currentItem) return;
 
@@ -153,7 +251,7 @@ export default function ShortsSection() {
     }, (durSec + 1.5) * 1000);
 
     return () => clearTimeout(timer);
-  }, [activeIndex, autoNext, shorts, streamMap, scrollToNextShort]);
+  }, [activeIndex, autoNext, isAppVisible, shorts, streamMap, scrollToNextShort]);
 
   const handleScroll = () => {
     const el = feedRef.current;
@@ -161,9 +259,6 @@ export default function ShortsSection() {
     const nextIndex = Math.round(el.scrollTop / el.clientHeight);
     if (nextIndex !== activeIndex && nextIndex >= 0 && nextIndex < shorts.length) {
       setActiveIndex(nextIndex);
-      if (nextIndex >= shorts.length - 4 && !loading) {
-        void loadShorts(true);
-      }
     }
   };
 
@@ -191,23 +286,16 @@ export default function ShortsSection() {
   return (
     <div className="relative flex h-full w-full flex-col bg-black">
       <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/35 to-transparent px-3.5 py-3">
-        <div className="pointer-events-auto flex items-center gap-2">
-          <span className="flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
-            <Zap className="h-3 w-3 fill-white" /> SHORTS
-          </span>
-          {shorts.length > 0 && (
-            <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-zinc-200 backdrop-blur-sm">
-              {activeIndex + 1} / {shorts.length}
-            </span>
-          )}
-        </div>
+        <span className="pointer-events-auto flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
+          <Zap className="h-3 w-3 fill-white" /> SHORTS
+        </span>
         <button
           type="button"
           onClick={() => void loadShorts(false)}
           aria-label="Refresh Shorts"
           className="pointer-events-auto rounded-full bg-black/55 p-2 text-cyan-300 backdrop-blur-sm active:scale-95"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${loading || loadingMore ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
@@ -244,7 +332,7 @@ export default function ShortsSection() {
                 key={`${item.id}-${idx}`}
                 className="relative flex h-full w-full shrink-0 snap-start items-center justify-center overflow-hidden bg-black"
               >
-                {isCurrent && isDirectMp4 ? (
+                {isCurrent && isAppVisible && isDirectMp4 ? (
                   <video
                     ref={videoRef}
                     key={`${item.id}-mp4`}
@@ -263,7 +351,7 @@ export default function ShortsSection() {
                     }}
                     className="h-full w-full bg-black object-cover"
                   />
-                ) : isCurrent && source === 'embed' ? (
+                ) : isCurrent && isAppVisible && source === 'embed' ? (
                   <iframe
                     key={`${item.id}-embed-${muted ? 'm' : 'u'}`}
                     src={`https://www.youtube.com/embed/${encodeURIComponent(
@@ -283,7 +371,7 @@ export default function ShortsSection() {
                       alt={item.title}
                       className="h-full w-full object-cover opacity-85"
                     />
-                    {isCurrent && (
+                    {isCurrent && isAppVisible && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/35">
                         <Loader2 className="h-8 w-8 animate-spin text-cyan-300" />
                       </div>
@@ -291,7 +379,7 @@ export default function ShortsSection() {
                   </div>
                 )}
 
-                <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-3">
+                <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-3.5">
                   <button
                     type="button"
                     onClick={() => toggleLike(item.id)}
@@ -316,17 +404,6 @@ export default function ShortsSection() {
                       <ChevronsDown className="h-5 w-5" />
                     </span>
                     <span className="text-[10px] font-bold">{autoNext ? 'Auto ON' : 'Auto OFF'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={scrollToNextShort}
-                    className="flex flex-col items-center gap-1 text-white active:scale-90"
-                  >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
-                      <ChevronDown className="h-5 w-5 text-white" />
-                    </span>
-                    <span className="text-[10px] font-bold">अगला</span>
                   </button>
 
                   <button
