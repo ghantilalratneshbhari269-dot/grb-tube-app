@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import AppHeader from '@/components/AppHeader';
 import SearchBar from '@/components/SearchBar';
 import SectionTabs from '@/components/SectionTabs';
@@ -23,6 +23,21 @@ function AppShell() {
   const [sort, setSort] = useState<SearchSort>('relevance');
   const [expanded, setExpanded] = useState(false);
   const player = usePlayer();
+  const lastOpenedTrackIdRef = useRef<string | null>(null);
+
+  // Automatically open fullscreen video player whenever a new song is tapped from the list
+  useEffect(() => {
+    const currentId = player.track?.id ?? null;
+    if (!currentId) {
+      lastOpenedTrackIdRef.current = null;
+      setExpanded(false);
+      return;
+    }
+    if (currentId !== lastOpenedTrackIdRef.current) {
+      lastOpenedTrackIdRef.current = currentId;
+      setExpanded(true);
+    }
+  }, [player.track?.id]);
 
   // Let the phone's Back button minimize the player instead of leaving the app.
   useEffect(() => {
