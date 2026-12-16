@@ -5,6 +5,7 @@ import SectionTabs from '@/components/SectionTabs';
 import SortFilterBar from '@/components/SortFilterBar';
 import BottomNav from '@/components/BottomNav';
 import FullscreenPlayer from '@/components/FullscreenPlayer';
+import UpdateBanner from '@/components/UpdateBanner';
 import TubeSection from '@/components/TubeSection';
 import ShortsSection from '@/components/ShortsSection';
 import GramSection from '@/components/GramSection';
@@ -50,6 +51,7 @@ function AppShell() {
 
   return (
     <div className="relative mx-auto flex h-dvh max-w-md select-none flex-col overflow-hidden border-x border-[#1a1a1a] bg-[#080808]">
+      <UpdateBanner />
       {!isShorts && (
         <>
           <AppHeader
