@@ -6,6 +6,7 @@ import SortFilterBar from '@/components/SortFilterBar';
 import BottomNav from '@/components/BottomNav';
 import FullscreenPlayer from '@/components/FullscreenPlayer';
 import TubeSection from '@/components/TubeSection';
+import ShortsSection from '@/components/ShortsSection';
 import GramSection from '@/components/GramSection';
 import StudioSection from '@/components/StudioSection';
 import ProfileSection from '@/components/ProfileSection';
@@ -45,18 +46,24 @@ function AppShell() {
     setSection('tube');
   };
 
+  const isShorts = section === 'shorts';
+
   return (
     <div className="relative mx-auto flex h-dvh max-w-md select-none flex-col overflow-hidden border-x border-[#1a1a1a] bg-[#080808]">
-      <AppHeader
-        title={SECTIONS[section].title}
-        searchOpen={searchOpen}
-        onToggleSearch={() => setSearchOpen((open) => !open)}
-      />
-      {searchOpen && <SearchBar onSubmit={handleSearch} />}
-      {searchOpen && <SortFilterBar value={sort} onChange={setSort} />}
-      <SectionTabs active={section} onChange={setSection} />
+      {!isShorts && (
+        <>
+          <AppHeader
+            title={SECTIONS[section].title}
+            searchOpen={searchOpen}
+            onToggleSearch={() => setSearchOpen((open) => !open)}
+          />
+          {searchOpen && <SearchBar onSubmit={handleSearch} />}
+          {searchOpen && <SortFilterBar value={sort} onChange={setSort} />}
+          <SectionTabs active={section} onChange={setSection} />
+        </>
+      )}
 
-      <main className="no-scrollbar flex-1 overflow-y-auto pb-24">
+      <main className={isShorts ? 'flex-1 overflow-hidden pb-16' : 'no-scrollbar flex-1 overflow-y-auto pb-24'}>
         {section === 'tube' && (
           <TubeSection
             query={feedQuery}
@@ -65,6 +72,7 @@ function AppShell() {
             onExpandFull={() => setExpanded(true)}
           />
         )}
+        {section === 'shorts' && <ShortsSection />}
         {section === 'gram' && <GramSection />}
         {section === 'studio' && <StudioSection />}
         {section === 'profile' && <ProfileSection />}
