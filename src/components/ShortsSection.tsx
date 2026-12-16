@@ -1,34 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronsDown, Heart, Loader2, RefreshCw, Share2, Volume2, VolumeX, Zap } from 'lucide-react';
-import { searchVideos, type FeedItem } from '@/lib/youtube';
+import { fetchStreamLinks, searchVideos, type FeedItem } from '@/lib/youtube';
 import { usePlayer } from '@/context/playerContext';
 
 const SHORTS_TABS = [
-  { label: 'भोजपुरी शॉर्ट्स', query: 'Bhojpuri song 30 second status reel vertical #shorts' },
-  { label: 'हिंदी शॉर्ट्स', query: 'Hindi Bollywood song 30 second status reel #shorts' },
-  { label: 'डांस & DJ', query: 'Bhojpuri Hindi dance reel 15 second #shorts' },
-  { label: 'कॉमेडी & शायरी', query: 'Hindi Bhojpuri comedy shayari 30 sec #shorts' },
+  { label: 'भोजपुरी शॉर्ट्स', query: 'Bhojpuri shorts video 2026 #shorts' },
+  { label: 'हिंदी शॉर्ट्स', query: 'Hindi Bollywood shorts 2026 #shorts' },
+  { label: 'डांस & DJ', query: 'Bhojpuri Hindi dance reel #shorts' },
+  { label: 'कॉमेडी & शायरी', query: 'Hindi Bhojpuri comedy shayari #shorts' },
 ];
 
-function parseDurationSeconds(dur?: string): number | null {
-  if (!dur) return null;
-  const parts = dur.trim().split(':').map((n) => Number(n));
-  if (parts.some((n) => Number.isNaN(n))) return null;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return null;
-}
-
+// Keep only genuine short-form videos (4s to 65s) and exclude full songs/movies/fallback long tracks
 function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
   const longTitlePattern =
-    /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full hd|4k video|movie|episode)/i;
+    /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full movie|episode)/i;
 
   return items.filter((item) => {
-    const secs = parseDurationSeconds(item.duration);
-    if (secs !== null && (secs <= 3 || secs > 65)) return false;
+    const dur = typeof item.duration === 'number' ? item.duration : 0;
+    // Must have a valid short duration between 4 and 65 seconds
+    if (dur < 4 || dur > 65) return false;
     if (longTitlePattern.test(item.title)) return false;
     return true;
   });
+}
+
+function formatSeconds(sec?: number): string {
+  if (!sec || sec <= 0) return '';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
 export default function ShortsSection() {
@@ -40,8 +40,10 @@ export default function ShortsSection() {
   const [muted, setMuted] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [streamMap, setStreamMap] = useState<Record<string, string | 'embed'>>({});
+
   const feedRef = useRef<HTMLDivElement | null>(null);
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const advancingRef = useRef(false);
 
   useEffect(() => {
@@ -60,12 +62,12 @@ export default function ShortsSection() {
         ? suffixes[Math.floor(Math.random() * (suffixes.length - 1)) + 1]
         : '';
 
-      const raw = await searchVideos(`${baseQuery}${pickSuffix}`);
+      const raw = await searchVideos(`${baseQuery}${pickSuffix}`, 'relevance');
       let genuine = filterGenuineShorts(raw);
 
-      if (genuine.length < 4) {
-        const extraRaw = await searchVideos(`${baseQuery} youtube shorts 30 sec`);
-        const extraGenuine = filterGenuineShorts(extraRaw);
+      if (genuine.length < 5) {
+        const extra = await searchVideos(`${baseQuery} youtube shorts`, 'date');
+        const extraGenuine = filterGenuineShorts(extra);
         const seen = new Set(genuine.map((v) => v.id));
         genuine = [...genuine, ...extraGenuine.filter((v) => !seen.has(v.id))];
       }
@@ -81,7 +83,7 @@ export default function ShortsSection() {
         if (feedRef.current) feedRef.current.scrollTop = 0;
       }
     } catch {
-      // keep existing items on transient failure
+      // keep existing list
     } finally {
       setLoading(false);
     }
@@ -90,6 +92,20 @@ export default function ShortsSection() {
   useEffect(() => {
     void loadShorts(activeTab, false);
   }, [activeTab]);
+
+  // Resolve direct MP4 stream for current & next short so they play natively without "Video unavailable"
+  useEffect(() => {
+    const targets = [shorts[activeIndex], shorts[activeIndex + 1]].filter(Boolean);
+    for (const item of targets) {
+      if (!item || streamMap[item.id]) continue;
+      void fetchStreamLinks(item.id).then((links) => {
+        setStreamMap((prev) => ({
+          ...prev,
+          [item.id]: links.videoUrl ? links.videoUrl : 'embed',
+        }));
+      });
+    }
+  }, [activeIndex, shorts, streamMap]);
 
   const scrollToNextShort = useCallback(() => {
     const el = feedRef.current;
@@ -111,53 +127,23 @@ export default function ShortsSection() {
     }, 900);
   }, [activeIndex, shorts.length, loading, activeTab]);
 
+  // Fallback duration timer when using iframe embed
   useEffect(() => {
     if (!autoNext || shorts.length === 0) return;
-
     const currentItem = shorts[activeIndex];
     if (!currentItem) return;
 
-    const onMessage = (event: MessageEvent) => {
-      if (typeof event.data !== 'string') return;
-      if (!event.origin.includes('youtube')) return;
-      try {
-        const parsed = JSON.parse(event.data);
-        if (
-          (parsed?.event === 'onStateChange' && parsed?.info === 0) ||
-          parsed?.info?.playerState === 0
-        ) {
-          scrollToNextShort();
-        }
-      } catch {
-        // ignore non-JSON messages
-      }
-    };
+    const resolved = streamMap[currentItem.id];
+    // Native <video> handles its own exact onEnded event
+    if (resolved && resolved !== 'embed') return;
 
-    window.addEventListener('message', onMessage);
-
-    const handshakeTimer = setInterval(() => {
-      const win = iframeRef.current?.contentWindow;
-      if (win) {
-        win.postMessage(JSON.stringify({ event: 'listening', id: activeIndex }), '*');
-        win.postMessage(
-          JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }),
-          '*'
-        );
-      }
-    }, 1000);
-
-    const parsedSecs = parseDurationSeconds(currentItem.duration);
-    const fallbackMs = parsedSecs && parsedSecs > 3 ? (parsedSecs + 1.5) * 1000 : 32000;
-    const backupTimer = setTimeout(() => {
+    const durSec = currentItem.duration && currentItem.duration > 3 ? currentItem.duration : 30;
+    const timer = setTimeout(() => {
       scrollToNextShort();
-    }, fallbackMs);
+    }, (durSec + 2) * 1000);
 
-    return () => {
-      window.removeEventListener('message', onMessage);
-      clearInterval(handshakeTimer);
-      clearTimeout(backupTimer);
-    };
-  }, [activeIndex, autoNext, shorts, scrollToNextShort]);
+    return () => clearTimeout(timer);
+  }, [activeIndex, autoNext, shorts, streamMap, scrollToNextShort]);
 
   const handleScroll = () => {
     const el = feedRef.current;
@@ -168,6 +154,16 @@ export default function ShortsSection() {
       if (nextIndex >= shorts.length - 3 && !loading) {
         void loadShorts(activeTab, true);
       }
+    }
+  };
+
+  const togglePlayPauseVideo = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      void vid.play();
+    } else {
+      vid.pause();
     }
   };
 
@@ -219,13 +215,13 @@ export default function ShortsSection() {
         </div>
       ) : shorts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-zinc-300">
-          <p>अभी कोई छोटा Short वीडियो नहीं मिला।</p>
+          <p>सर्वर जाग रहा है — एक बार रिफ्रेश दबाएँ।</p>
           <button
             type="button"
             onClick={() => void loadShorts(activeTab, false)}
             className="rounded-full bg-red-600 px-4 py-1.5 text-xs font-bold text-white active:scale-95"
           >
-            दोबारा लोड करें
+            Shorts लोड करें
           </button>
         </div>
       ) : (
@@ -236,34 +232,60 @@ export default function ShortsSection() {
         >
           {shorts.map((item, idx) => {
             const isCurrent = idx === activeIndex;
-            const isNearby = Math.abs(idx - activeIndex) <= 1;
             const liked = Boolean(likedIds[item.id]);
+            const source = streamMap[item.id];
+            const isDirectMp4 = Boolean(source && source !== 'embed');
 
             return (
               <div
                 key={`${item.id}-${idx}`}
                 className="relative flex h-full w-full shrink-0 snap-start items-center justify-center overflow-hidden bg-black"
               >
-                {isCurrent && isNearby ? (
+                {isCurrent && isDirectMp4 ? (
+                  <video
+                    ref={videoRef}
+                    key={`${item.id}-mp4`}
+                    src={source}
+                    poster={item.thumbnail}
+                    autoPlay
+                    playsInline
+                    muted={muted}
+                    loop={!autoNext}
+                    onClick={togglePlayPauseVideo}
+                    onEnded={() => {
+                      if (autoNext) scrollToNextShort();
+                    }}
+                    onError={() => {
+                      setStreamMap((prev) => ({ ...prev, [item.id]: 'embed' }));
+                    }}
+                    className="h-full w-full bg-black object-cover"
+                  />
+                ) : isCurrent && source === 'embed' ? (
                   <iframe
-                    ref={iframeRef}
-                    key={`${item.id}-${muted ? 'm' : 'u'}-${autoNext ? 'a' : 'l'}`}
-                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+                    key={`${item.id}-embed-${muted ? 'm' : 'u'}`}
+                    src={`https://www.youtube.com/embed/${encodeURIComponent(
                       item.id
-                    )}?autoplay=1&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&controls=0&iv_load_policy=3${
-                      autoNext ? '&loop=0' : `&loop=1&playlist=${encodeURIComponent(item.id)}`
+                    )}?autoplay=1&playsinline=1&rel=0&modestbranding=1&controls=1${
+                      autoNext ? '' : `&loop=1&playlist=${encodeURIComponent(item.id)}`
                     }${muted ? '&mute=1' : ''}`}
                     title={item.title}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                     allowFullScreen
-                    className="h-full w-full scale-[1.15] border-0 bg-black object-cover"
+                    className="h-full w-full border-0 bg-black"
                   />
                 ) : (
-                  <img
-                    src={`https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`}
-                    alt={item.title}
-                    className="h-full w-full object-cover opacity-80"
-                  />
+                  <div className="relative h-full w-full">
+                    <img
+                      src={item.thumbnail}
+                      alt={item.title}
+                      className="h-full w-full object-cover opacity-85"
+                    />
+                    {isCurrent && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                        <Loader2 className="h-8 w-8 animate-spin text-cyan-300" />
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-3.5">
@@ -319,11 +341,11 @@ export default function ShortsSection() {
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pb-20 pt-10 pr-16">
                   <div className="flex items-center gap-2">
                     <p className="text-xs font-extrabold text-cyan-300">@{item.channel}</p>
-                    {item.duration && (
+                    {item.duration ? (
                       <span className="rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold text-zinc-200">
-                        {item.duration}
+                        {formatSeconds(item.duration)}
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <p className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-white">{item.title}</p>
                 </div>
@@ -335,3 +357,4 @@ export default function ShortsSection() {
     </div>
   );
 }
+
