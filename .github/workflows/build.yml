@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -29,7 +32,9 @@ jobs:
           npm install
           npm install @capacitor/core @capacitor/cli @capacitor/android @jofr/capacitor-media-session --legacy-peer-deps
 
-      - name: Build web app
+      - name: Build web app with Build ID
+        env:
+          VITE_APP_BUILD_ID: ${{ github.sha }}
         run: npm run build
 
       - name: Initialize Capacitor & Android
@@ -126,9 +131,20 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/GRB-Tube-latest.apk
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: GRB-Tube-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
+
+      - name: Publish Direct In-App Update Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: GRB Tube Latest (${{ github.sha }})
+          body: ${{ github.sha }}
+          prerelease: false
+          make_latest: true
+          files: android/app/build/outputs/apk/debug/GRB-Tube-latest.apk
