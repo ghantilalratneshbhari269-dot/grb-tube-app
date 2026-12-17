@@ -29,108 +29,48 @@ export interface GramPost {
   createdAt: string;
 }
 
-const px = (id: string) => `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&h=650&w=940`;
-const sample = (name: string, folder: string, file: string) => `https://test-videos.co.uk/vids/${name}/mp4/h264/${folder}/${file}`;
+export interface GramUserProfile {
+  name: string;
+  handle: string;
+  bio: string;
+  avatar: string;
+}
 
-export const STORIES: Story[] = [
-  { id: 'own', label: 'Your Story', image: px('35566987') },
-  { id: 'official', label: 'GRB Official', image: px('6201175') },
-  { id: 'studio', label: 'Studio Live', image: px('10408397') },
-  { id: 'folk', label: 'Folk Thumka', image: px('40268447') },
-];
-
-export const CURRENT_USER = {
+export const DEFAULT_USER_PROFILE: GramUserProfile = {
   name: 'आप',
-  handle: 'grb_fan_user',
-  avatar: STORIES[0].image,
+  handle: 'grb_user',
+  bio: 'GRB Gram • Official Creator',
+  avatar: '',
 };
 
-export const SEED_POSTS: GramPost[] = [
-  {
-    id: 'p1',
-    kind: 'studio',
-    author: 'grb_official_music',
-    location: 'Kapurthala Studio',
-    avatar: px('6201175'),
-    mediaKind: 'video',
-    mediaUrl: sample('bigbuckbunny', '360', 'Big_Buck_Bunny_360_10s_1MB.mp4'),
-    poster: px('7086732'),
-    caption: 'वोकल रिकॉर्डिंग का आज का सेशन। नया ट्रैक जल्द GRB Tube पर।',
-    likes: 4820,
-    comments: [
-      { id: 'c1', author: 'bhojpuri_fan', text: 'बहुत बढ़िया! कब आएगा?' },
-      { id: 'c2', author: 'beat_lover', text: 'आवाज़ क्या कमाल है' },
-    ],
-    createdAt: '2026-12-10T10:00:00.000Z',
-  },
-  {
-    id: 'p2',
-    kind: 'concert',
-    author: 'stage_live_grb',
-    location: 'Live Stage Show',
-    avatar: px('10408397'),
-    mediaKind: 'video',
-    mediaUrl: sample('sintel', '360', 'Sintel_360_10s_1MB.mp4'),
-    poster: px('2247677'),
-    caption: 'स्टेज पर धमाकेदार माहौल। आप सभी के प्यार के लिए धन्यवाद।',
-    likes: 8190,
-    comments: [{ id: 'c3', author: 'desi_crowd', text: 'क्या एनर्जी थी!' }],
-    createdAt: '2026-12-09T18:30:00.000Z',
-  },
-  {
-    id: 'p3',
-    kind: 'reel',
-    author: 'dj_night_official',
-    location: 'Club Reel',
-    avatar: px('35566987'),
-    mediaKind: 'video',
-    mediaUrl: sample('jellyfish', '360', 'Jellyfish_360_10s_1MB.mp4'),
-    poster: px('2240772'),
-    caption: 'DJ रीमिक्स बास की एक झलक। पूरा गाना GRB Tube पर।',
-    likes: 3150,
-    comments: [],
-    createdAt: '2026-12-09T12:00:00.000Z',
-  },
-  {
-    id: 'p4',
-    kind: 'studio',
-    author: 'grb_official_music',
-    location: 'Mixing Desk',
-    avatar: px('6201175'),
-    mediaKind: 'audio',
-    mediaUrl: 'https://cdn.pixabay.com/download/audio/2022/03/15/audio_c8c8a73467.mp3?filename=lofi-study-112191.mp3',
-    poster: px('7450049'),
-    caption: 'मिक्सिंग के दौरान हर बीट पर ध्यान। प्रीव्यू सुनें।',
-    likes: 2430,
-    comments: [{ id: 'c4', author: 'sound_engineer', text: 'माइक सेटअप शानदार है' }],
-    createdAt: '2026-12-08T09:15:00.000Z',
-  },
-  {
-    id: 'p5',
-    kind: 'concert',
-    author: 'folk_thumka_live',
-    location: 'Open Air Concert',
-    avatar: px('40268447'),
-    mediaKind: 'image',
-    mediaUrl: px('15324093'),
-    poster: null,
-    caption: 'गाँव के मेले में लाइव थुमका की शाम।',
-    likes: 6040,
-    comments: [],
-    createdAt: '2026-12-07T20:00:00.000Z',
-  },
-  {
-    id: 'p6',
-    kind: 'reel',
-    author: 'guitar_sessions',
-    location: 'Acoustic Reel',
-    avatar: px('10408397'),
-    mediaKind: 'video',
-    mediaUrl: sample('jellyfish', '720', 'Jellyfish_720_10s_1MB.mp4'),
-    poster: px('18368848'),
-    caption: 'बैलेड की धुन पर एक सेशन की झलक।',
-    likes: 1875,
-    comments: [],
-    createdAt: '2026-12-06T16:45:00.000Z',
-  },
-];
+const PROFILE_STORAGE_KEY = 'grb_user_profile_v1';
+
+export function loadUserProfile(): GramUserProfile {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return DEFAULT_USER_PROFILE;
+    const parsed = JSON.parse(raw);
+    return {
+      name: typeof parsed?.name === 'string' && parsed.name.trim() ? parsed.name.trim() : DEFAULT_USER_PROFILE.name,
+      handle: typeof parsed?.handle === 'string' && parsed.handle.trim() ? parsed.handle.trim() : DEFAULT_USER_PROFILE.handle,
+      bio: typeof parsed?.bio === 'string' ? parsed.bio : DEFAULT_USER_PROFILE.bio,
+      avatar: typeof parsed?.avatar === 'string' ? parsed.avatar : '',
+    };
+  } catch {
+    return DEFAULT_USER_PROFILE;
+  }
+}
+
+export function saveUserProfile(profile: GramUserProfile): void {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// सारा डमी डेटा हटा दिया गया है — अब केवल यूज़र की असली पोस्ट और स्टोरीज दिखेंगी
+export const STORIES: Story[] = [];
+export const SEED_POSTS: GramPost[] = [];
+
+export const CURRENT_USER = DEFAULT_USER_PROFILE;
