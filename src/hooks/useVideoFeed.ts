@@ -14,6 +14,41 @@ const SEEN_HISTORY_KEY = 'grb_seen_feed_history_v2';
 const MAX_SEEN_IDS = 600;
 const INSTANT_TOP_COUNT = 3;
 
+const INFINITE_BHOJPURI_QUERIES = [
+  'Bhojpuri New Song 2026',
+  'Pawan Singh New Song 2026',
+  'Khesari Lal Yadav New Song 2026',
+  'Shilpi Raj New Bhojpuri Song',
+  'Neelkamal Singh New Song 2026',
+  'Arvind Akela Kallu New Song',
+  'Pramod Premi Yadav New Song',
+  'Ritesh Pandey New Bhojpuri Song',
+  'Bhojpuri DJ Remix Song 2026',
+  'Bhojpuri Sad Song 2026',
+  'Wave Music Bhojpuri New Song',
+  'T-Series Hamaar Bhojpuri New Song',
+  'Saregama Hum Bhojpuri New Song',
+  'Samar Singh New Bhojpuri Song',
+  'Ankush Raja New Song 2026',
+];
+
+const INFINITE_HINDI_QUERIES = [
+  'Bollywood New Songs 2026',
+  'Hindi Romantic Songs 2026',
+  'Arijit Singh Best Songs',
+  'Hindi DJ Remix Party Songs 2026',
+  'T-Series Latest Hindi Songs',
+  'Hindi Sad Songs Heart Touching',
+  'Bollywood Dance Hits 2026',
+  'Jubin Nautiyal New Songs',
+  'Neha Kakkar Hit Songs',
+  '90s Bollywood Evergreen Songs',
+];
+
+function isHindiText(text: string): boolean {
+  return /(hindi|bollywood|arijit|jubin|neha kakkar|t-series latest hindi|romantic hindi|90s bollywood)/i.test(text);
+}
+
 function readSeenIds(): Set<string> {
   try {
     const raw = localStorage.getItem(SEEN_HISTORY_KEY);
@@ -54,26 +89,31 @@ function prioritizeUnseenBelowTop(videos: FeedItem[]): FeedItem[] {
 export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
   const [feed, setFeed] = useState<FeedState>({ items: [], source: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+
   const controllerRef = useRef<AbortController | null>(null);
   const nextPageTokenRef = useRef<string | null>(null);
+  const activeQueryRef = useRef<string>(query);
+  const poolIndexRef = useRef<number>(0);
   const loadingMoreRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
     controllerRef.current = controller;
+    activeQueryRef.current = query;
     nextPageTokenRef.current = null;
+    poolIndexRef.current = 0;
     loadingMoreRef.current = false;
     setLoadingMore(false);
-    setHasMore(false);
+    setHasMore(true);
     setFeed({ items: [], source: 'loading' });
 
     loadFeed(query, controller.signal, sort)
       .then((page) => {
         if (controller.signal.aborted) return;
         nextPageTokenRef.current = page.nextPageToken;
-        setHasMore(Boolean(page.nextPageToken));
+        setHasMore(true);
         if (page.videos.length > 0) {
           setFeed({ items: prioritizeUnseenBelowTop(page.videos), source: 'live' });
         } else {
@@ -83,7 +123,7 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
       .catch(() => {
         if (controller.signal.aborted) return;
         nextPageTokenRef.current = null;
-        setHasMore(false);
+        setHasMore(true);
         setFeed({ items: prioritizeUnseenBelowTop(CURATED_SONGS), source: 'curated' });
       });
 
@@ -93,14 +133,29 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
     };
   }, [query, sort, attempt]);
 
+  const getNextPoolQuery = useCallback(() => {
+    const pool = isHindiText(query) ? INFINITE_HINDI_QUERIES : INFINITE_BHOJPURI_QUERIES;
+    const nextQ = pool[poolIndexRef.current % pool.length];
+    poolIndexRef.current += 1;
+    return nextQ;
+  }, [query]);
+
   const loadMore = useCallback(() => {
     const controller = controllerRef.current;
-    const pageToken = nextPageTokenRef.current;
-    if (!controller || controller.signal.aborted || !pageToken || loadingMoreRef.current) return;
+    if (!controller || controller.signal.aborted || loadingMoreRef.current) return;
 
     loadingMoreRef.current = true;
     setLoadingMore(true);
-    loadFeed(query, controller.signal, sort, pageToken)
+
+    const hasToken = Boolean(nextPageTokenRef.current);
+    const targetQuery = hasToken ? activeQueryRef.current : getNextPoolQuery();
+    const targetToken = hasToken ? nextPageTokenRef.current : undefined;
+
+    if (!hasToken) {
+      activeQueryRef.current = targetQuery;
+    }
+
+    loadFeed(targetQuery, controller.signal, sort, targetToken)
       .then((page) => {
         if (controller.signal.aborted) return;
         const seen = readSeenIds();
@@ -109,20 +164,26 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
           const unseen = page.videos.filter((item) => !known.has(item.id) && !seen.has(item.id));
           const fallback = page.videos.filter((item) => !known.has(item.id) && seen.has(item.id));
           const toAdd = unseen.length > 0 ? unseen : fallback;
-          saveSeenIds(toAdd.map((v) => v.id));
-          return { ...current, items: [...current.items, ...toAdd] };
+          if (toAdd.length > 0) {
+            saveSeenIds(toAdd.map((v) => v.id));
+            return { items: [...current.items, ...toAdd], source: 'live' };
+          }
+          return current;
         });
-        nextPageTokenRef.current = page.nextPageToken;
-        setHasMore(Boolean(page.nextPageToken));
+        nextPageTokenRef.current = page.nextPageToken || null;
+        setHasMore(true);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setHasMore(false);
+        if (!controller.signal.aborted) {
+          nextPageTokenRef.current = null;
+          setHasMore(true);
+        }
       })
       .finally(() => {
         loadingMoreRef.current = false;
         setLoadingMore(false);
       });
-  }, [query, sort]);
+  }, [getNextPoolQuery, sort]);
 
   const appendRelatedFor = useCallback(async (playedItem: FeedItem) => {
     saveSeenIds([playedItem.id]);
@@ -161,4 +222,3 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
     appendRelatedFor,
   };
 }
-
