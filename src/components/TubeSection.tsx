@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { Loader2, RefreshCw, RotateCw, Tv, Music, X } from 'lucide-react';
-import UpNextPanel from '@/components/UpNextPanel';
 import VideoCard from '@/components/VideoCard';
 import {
   FEED_CATEGORIES,
@@ -61,7 +60,6 @@ export default function TubeSection({
       return;
     }
 
-    // FIX: अगर स्क्रीन बंद है या यूज़र पहले से ऑडियो मोड में है, तो अगला गाना आने पर वीडियो वापस मत खोलो
     if (document.hidden || inlineAudioRef.current) {
       setInlineAudioOnly(true);
       window.__GRB_VIDEO_MODE__ = false;
@@ -70,7 +68,6 @@ export default function TubeSection({
     }
   }, [player.track?.id]);
 
-  // YouTube iframe से जुड़ने और कमांड भेजने के लिए
   const registerYtHandshake = () => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
@@ -91,7 +88,6 @@ export default function TubeSection({
     } catch {}
   };
 
-  // FIX: वीडियो मोड में गाना खत्म (state 0) होने पर ऑटो-नेक्स्ट चलाना
   useEffect(() => {
     if (inlineAudioOnly || !player.track?.id) return;
 
@@ -125,7 +121,6 @@ export default function TubeSection({
     };
   }, [inlineAudioOnly, player.track?.id]);
 
-  // FIX: पावर लॉक होने या ऊपर नोटिफिकेशन से Pause/Play होने पर अंदर वाले वीडियो को भी रोकना/चलाना
   useEffect(() => {
     const switchToAudioOnLock = () => {
       sendYtCommand('pauseVideo');
@@ -134,9 +129,22 @@ export default function TubeSection({
       window.dispatchEvent(new Event('grb-force-audio'));
     };
 
+    // नोटिफिकेशन से या बैकग्राउंड से ऐप में वापस आते ही ऑटोमैटिक वीडियो चालू
+    const switchToVideoAuto = () => {
+      if (!trackIdRef.current) return;
+      setInlineAudioOnly(false);
+      window.__GRB_VIDEO_MODE__ = true;
+      window.dispatchEvent(new Event('grb-pause-audio-only'));
+      window.setTimeout(() => {
+        sendYtCommand('playVideo');
+      }, 250);
+    };
+
     const handleVisibility = () => {
       if (document.hidden) {
         switchToAudioOnLock();
+      } else {
+        switchToVideoAuto();
       }
     };
 
@@ -149,11 +157,13 @@ export default function TubeSection({
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('grb-power-lock', switchToAudioOnLock);
+    window.addEventListener('grb-switch-to-video', switchToVideoAuto);
     window.addEventListener('grb-video-pause', onVideoPause);
     window.addEventListener('grb-video-play', onVideoPlay);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('grb-power-lock', switchToAudioOnLock);
+      window.removeEventListener('grb-switch-to-video', switchToVideoAuto);
       window.removeEventListener('grb-video-pause', onVideoPause);
       window.removeEventListener('grb-video-play', onVideoPlay);
     };
@@ -395,14 +405,6 @@ export default function TubeSection({
       </div>
 
       <div className="space-y-4 px-2 pb-4 pt-1">
-        {player.track && (
-          <UpNextPanel
-            nowPlaying={player.track}
-            upNext={player.upNext}
-            queueLoading={player.queueLoading}
-            onPlay={handlePlaySong}
-          />
-        )}
         {source === 'loading' && (
           <div className="flex flex-col items-center gap-2 py-12 text-xs text-zinc-400">
             <Loader2 className="h-6 w-6 animate-spin text-red-500" />
