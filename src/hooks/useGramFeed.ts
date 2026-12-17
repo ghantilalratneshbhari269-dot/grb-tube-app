@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CURRENT_USER, SEED_POSTS, type GramPost } from '@/data/gram';
+import { loadUserProfile, type GramPost } from '@/data/gram';
 import { read, write, STORAGE_KEYS } from '@/lib/localStore';
 
 export type LikeMap = Record<string, { count: number; liked: boolean }>;
 export type CommentMap = Record<string, GramPost['comments']>;
 export type FollowMap = Record<string, boolean>;
 
+// पुरानी डमी पोस्ट की IDs को साफ़ करने के लिए
+const DUMMY_IDS = new Set(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
+
 export function useGramFeed() {
   const [posts, setPosts] = useState<GramPost[]>(() => {
     const saved = read<GramPost[]>(STORAGE_KEYS.posts, []);
-    return saved.length > 0 ? saved : SEED_POSTS;
+    return Array.isArray(saved) ? saved.filter((post) => !DUMMY_IDS.has(post.id)) : [];
   });
   const [likes, setLikes] = useState<LikeMap>(() => read<LikeMap>(STORAGE_KEYS.likes, {}));
   const [comments, setComments] = useState<CommentMap>(() => read<CommentMap>(STORAGE_KEYS.comments, {}));
@@ -28,23 +31,27 @@ export function useGramFeed() {
     write(STORAGE_KEYS.follows, follows);
   }, [follows]);
 
-  const addPost = useCallback((caption: string, mediaKind: GramPost['mediaKind'], mediaUrl: string, poster: string | null) => {
-    const post: GramPost = {
-      id: `user-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
-      kind: 'user',
-      author: CURRENT_USER.handle,
-      location: 'GRB Gram',
-      avatar: CURRENT_USER.avatar,
-      mediaKind,
-      mediaUrl,
-      poster,
-      caption,
-      likes: 0,
-      comments: [],
-      createdAt: new Date().toISOString(),
-    };
-    setPosts((previous) => [post, ...previous]);
-  }, []);
+  const addPost = useCallback(
+    (caption: string, mediaKind: GramPost['mediaKind'], mediaUrl: string, poster: string | null) => {
+      const profile = loadUserProfile();
+      const post: GramPost = {
+        id: `user-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        kind: 'user',
+        author: profile.handle,
+        location: 'GRB Gram',
+        avatar: profile.avatar,
+        mediaKind,
+        mediaUrl,
+        poster,
+        caption,
+        likes: 0,
+        comments: [],
+        createdAt: new Date().toISOString(),
+      };
+      setPosts((previous) => [post, ...previous]);
+    },
+    []
+  );
 
   const deletePost = useCallback((id: string) => {
     setPosts((previous) => previous.filter((post) => post.id !== id));
@@ -63,7 +70,8 @@ export function useGramFeed() {
   }, []);
 
   const addComment = useCallback((id: string, text: string) => {
-    const comment = { id: `c-${Date.now()}`, author: CURRENT_USER.name, text };
+    const profile = loadUserProfile();
+    const comment = { id: `c-${Date.now()}`, author: profile.name, text };
     setComments((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), comment] }));
   }, []);
 
@@ -71,11 +79,7 @@ export function useGramFeed() {
     setFollows((previous) => ({ ...previous, [author]: !previous[author] }));
   }, []);
 
-  const likeCountFor = useCallback(
-    (post: GramPost) => post.likes + (likes[post.id]?.count ?? 0),
-    [likes]
-  );
-
+  const likeCountFor = useCallback((post: GramPost) => post.likes + (likes[post.id]?.count ?? 0), [likes]);
   const isLiked = useCallback((id: string) => likes[id]?.liked ?? false, [likes]);
   const commentsFor = useCallback((id: string) => comments[id] ?? [], [comments]);
   const isFollowing = useCallback((author: string) => follows[author] ?? false, [follows]);
