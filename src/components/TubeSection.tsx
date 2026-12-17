@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
-import { Loader2, RefreshCw, RotateCw, Tv, Music, X, Maximize2 } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCw, Tv, Music, X } from 'lucide-react';
 import UpNextPanel from '@/components/UpNextPanel';
 import VideoCard from '@/components/VideoCard';
 import {
@@ -17,9 +17,7 @@ import type { SearchSort } from '@/lib/youtube';
 interface TubeSectionProps {
   query: string;
   sort: SearchSort;
-  isFullscreenOpen?: boolean;
   onSelectQuery: (query: string) => void;
-  onExpandFull?: () => void;
 }
 
 const PULL_THRESHOLD = 72;
@@ -27,44 +25,111 @@ const PULL_THRESHOLD = 72;
 export default function TubeSection({
   query,
   sort,
-  isFullscreenOpen = false,
   onSelectQuery,
-  onExpandFull,
 }: TubeSectionProps) {
   const { items, source, retry, hasMore, loadingMore, loadMore, appendRelatedFor } = useVideoFeed(query, sort);
   const player = usePlayer();
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const videoEndedLockRef = useRef<string | null>(null);
 
   const [pullDistance, setPullDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [inlineAudioOnly, setInlineAudioOnly] = useState(false);
   const inlineAudioRef = useRef(inlineAudioOnly);
+  const playNextRef = useRef(player.playNext);
+  const trackIdRef = useRef(player.track?.id ?? null);
 
   useEffect(() => {
     inlineAudioRef.current = inlineAudioOnly;
-    if (!isFullscreenOpen) {
-      window.__GRB_VIDEO_MODE__ = Boolean(player.track && !inlineAudioOnly);
-    }
-  }, [inlineAudioOnly, player.track, isFullscreenOpen]);
+    window.__GRB_VIDEO_MODE__ = Boolean(player.track && !inlineAudioOnly && !document.hidden);
+  }, [inlineAudioOnly, player.track]);
 
   useEffect(() => {
-    if (player.track?.id) {
-      setInlineAudioOnly(false);
-      if (!isFullscreenOpen) {
-        window.__GRB_VIDEO_MODE__ = true;
-      }
-    } else {
+    playNextRef.current = player.playNext;
+  }, [player.playNext]);
+
+  useEffect(() => {
+    const newId = player.track?.id ?? null;
+    trackIdRef.current = newId;
+    videoEndedLockRef.current = null;
+
+    if (!newId) {
       window.__GRB_VIDEO_MODE__ = false;
+      return;
+    }
+
+    // FIX: अगर स्क्रीन बंद है या यूज़र पहले से ऑडियो मोड में है, तो अगला गाना आने पर वीडियो वापस मत खोलो
+    if (document.hidden || inlineAudioRef.current) {
+      setInlineAudioOnly(true);
+      window.__GRB_VIDEO_MODE__ = false;
+    } else {
+      window.__GRB_VIDEO_MODE__ = true;
     }
   }, [player.track?.id]);
 
+  // YouTube iframe से जुड़ने और कमांड भेजने के लिए
+  const registerYtHandshake = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+      win.postMessage(
+        JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'], id: 1, channel: 'widget' }),
+        '*'
+      );
+    } catch {}
+  };
+
+  const sendYtCommand = (func: string, args: unknown[] = []) => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(JSON.stringify({ event: 'command', func, args, id: 1, channel: 'widget' }), '*');
+    } catch {}
+  };
+
+  // FIX: वीडियो मोड में गाना खत्म (state 0) होने पर ऑटो-नेक्स्ट चलाना
+  useEffect(() => {
+    if (inlineAudioOnly || !player.track?.id) return;
+
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.data !== 'string') return;
+      try {
+        const parsed = JSON.parse(event.data);
+        if (parsed.event === 'infoDelivery' && parsed.info) {
+          const st = parsed.info.playerState;
+          const dur = parsed.info.duration;
+          const cur = parsed.info.currentTime;
+          const currentId = trackIdRef.current;
+
+          if (
+            currentId &&
+            videoEndedLockRef.current !== currentId &&
+            (st === 0 || (typeof dur === 'number' && dur > 5 && typeof cur === 'number' && cur >= dur - 0.8))
+          ) {
+            videoEndedLockRef.current = currentId;
+            playNextRef.current();
+          }
+        }
+      } catch {}
+    };
+
+    window.addEventListener('message', onMessage);
+    const poll = window.setInterval(registerYtHandshake, 800);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.clearInterval(poll);
+    };
+  }, [inlineAudioOnly, player.track?.id]);
+
+  // FIX: पावर लॉक होने या ऊपर नोटिफिकेशन से Pause/Play होने पर अंदर वाले वीडियो को भी रोकना/चलाना
   useEffect(() => {
     const switchToAudioOnLock = () => {
-      if (!inlineAudioRef.current) {
-        setInlineAudioOnly(true);
-      }
+      sendYtCommand('pauseVideo');
+      setInlineAudioOnly(true);
       window.__GRB_VIDEO_MODE__ = false;
       window.dispatchEvent(new Event('grb-force-audio'));
     };
@@ -75,11 +140,22 @@ export default function TubeSection({
       }
     };
 
+    const onVideoPause = () => sendYtCommand('pauseVideo');
+    const onVideoPlay = () => {
+      if (!inlineAudioRef.current && !document.hidden) {
+        sendYtCommand('playVideo');
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('grb-power-lock', switchToAudioOnLock);
+    window.addEventListener('grb-video-pause', onVideoPause);
+    window.addEventListener('grb-video-play', onVideoPlay);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('grb-power-lock', switchToAudioOnLock);
+      window.removeEventListener('grb-video-pause', onVideoPause);
+      window.removeEventListener('grb-video-play', onVideoPlay);
     };
   }, []);
 
@@ -157,6 +233,8 @@ export default function TubeSection({
   };
 
   const handlePlaySong = (picked: (typeof items)[number]) => {
+    setInlineAudioOnly(false);
+    window.__GRB_VIDEO_MODE__ = true;
     player.play(picked, items);
     void appendRelatedFor(picked);
   };
@@ -186,13 +264,15 @@ export default function TubeSection({
         </div>
       )}
 
-      {player.track && !isFullscreenOpen && (
+      {player.track && (
         <div className="sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl">
           <div className="relative aspect-video w-full bg-black">
             {!inlineAudioOnly ? (
               <iframe
+                ref={iframeRef}
+                onLoad={registerYtHandshake}
                 key={player.track.id}
-                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(player.track.id)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&controls=1`}
+                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(player.track.id)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&controls=1&enablejsapi=1`}
                 title={player.track.title}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                 allowFullScreen
@@ -214,6 +294,7 @@ export default function TubeSection({
                     onClick={() => {
                       setInlineAudioOnly(false);
                       window.__GRB_VIDEO_MODE__ = true;
+                      window.dispatchEvent(new Event('grb-pause-audio-only'));
                     }}
                     className="rounded-full bg-red-600 px-3.5 py-1 text-[11px] font-bold text-white active:scale-95"
                   >
@@ -236,6 +317,7 @@ export default function TubeSection({
                 onClick={() => {
                   setInlineAudioOnly(false);
                   window.__GRB_VIDEO_MODE__ = true;
+                  window.dispatchEvent(new Event('grb-pause-audio-only'));
                 }}
                 className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${
                   !inlineAudioOnly ? 'bg-red-600 text-white' : 'bg-[#1c1c1c] text-zinc-300'
@@ -246,11 +328,9 @@ export default function TubeSection({
               <button
                 type="button"
                 onClick={() => {
+                  sendYtCommand('pauseVideo');
                   setInlineAudioOnly(true);
                   window.__GRB_VIDEO_MODE__ = false;
-                  if (!player.isPlaying) {
-                    player.togglePlayPause();
-                  }
                   window.dispatchEvent(new Event('grb-force-audio'));
                 }}
                 className={`flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-bold ${
@@ -259,16 +339,6 @@ export default function TubeSection({
               >
                 <Music className="h-3 w-3" /> ऑडियो
               </button>
-              {onExpandFull && (
-                <button
-                  type="button"
-                  onClick={onExpandFull}
-                  aria-label="Fullscreen"
-                  className="rounded-full bg-[#1c1c1c] p-1.5 text-zinc-300 hover:text-white"
-                >
-                  <Maximize2 className="h-3 w-3" />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={player.close}
