@@ -343,11 +343,16 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       }
     };
 
+    // नोटिफिकेशन या बैकग्राउंड से ऐप वापस आते ही ऑटोमैटिक वीडियो मोड पर लौटने का सिग्नल
+    const onAppForeground = () => {
+      if (currentItemRef.current && !userPausedRef.current) {
+        window.dispatchEvent(new Event('grb-switch-to-video'));
+      }
+    };
+
     const onPauseAudioOnly = () => {
       if (audioRef.current) audioRef.current.pause();
       stopHiddenYtPlayer();
-      setIsPlaying(false);
-      setSafePlaybackState('paused');
     };
 
     audio.addEventListener('play', onPlay);
@@ -357,6 +362,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('grb-force-audio', onForceAudio);
     window.addEventListener('grb-power-lock', onForceAudio);
+    window.addEventListener('grb-app-fg', onAppForeground);
     window.addEventListener('grb-pause-audio-only', onPauseAudioOnly);
 
     return () => {
@@ -371,6 +377,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('grb-force-audio', onForceAudio);
       window.removeEventListener('grb-power-lock', onForceAudio);
+      window.removeEventListener('grb-app-fg', onAppForeground);
       window.removeEventListener('grb-pause-audio-only', onPauseAudioOnly);
       audioRef.current = null;
       preloadAudioRef.current = null;
@@ -440,16 +447,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setUpNext([]);
       return;
     }
-    const currentLang = detectSongLanguage(current);
     const queue = queueRef.current;
     const index = queue.findIndex((item) => item.id === current.id);
     const candidates = index >= 0 ? queue.slice(index + 1) : queue.filter((item) => !playedRef.current.has(item.id));
-    const filtered = candidates.filter(
-      (item) =>
-        !failedRef.current.has(item.id) &&
-        !playedRef.current.has(item.id) &&
-        detectSongLanguage(item) === currentLang
-    );
+    const filtered = candidates.filter((item) => !failedRef.current.has(item.id));
     upNextRef.current = filtered;
     setUpNext(filtered);
     setCanSkip(index > 0 || filtered.length > 0);
@@ -521,10 +522,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       streamReadyRef.current = false;
       autoAdvanceLockRef.current = null;
       const requestId = ++requestIdRef.current;
-      const targetLang = detectSongLanguage(item);
-      const base = (queue.length > 0 ? queue : queueRef.current).filter(
-        (entry) => entry.id === item.id || detectSongLanguage(entry) === targetLang
-      );
+
+      // तुम्हारी होम फ़ीड की ही लिस्ट सीधे क्यू में रखी जाती है
+      const base = queue.length > 0 ? queue : queueRef.current;
       const withItem = base.some((entry) => entry.id === item.id) ? base : [item, ...base];
       queueRef.current = withItem;
       currentItemRef.current = item;
@@ -533,16 +533,18 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
       setTrack({ id: item.id, title: item.title, channel: item.channel, thumbnail: thumbnailUrl(item.id) });
       setStatus('loading');
-      setIsPlaying(false);
+      setIsPlaying(true);
       setSafeMediaMetadata(item);
-      setSafePlaybackState(window.__GRB_VIDEO_MODE__ ? 'paused' : 'playing');
+      setSafePlaybackState('playing');
 
       stopHiddenYtPlayer();
 
+      const cachedUrl = item.audioUrl || streamCacheRef.current.get(item.id) || null;
+
       if (audioRef.current) {
         audioRef.current.pause();
-        audioRef.current.muted = true;
-        if (!streamCacheRef.current.has(item.id)) {
+        if (!cachedUrl) {
+          audioRef.current.muted = true;
           audioRef.current.src = SILENT_UNLOCK_WAV;
           void audioRef.current.play().catch(() => {});
         }
@@ -552,10 +554,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
       if (window.__GRB_VIDEO_MODE__ && !document.hidden) {
         setStatus('ready');
+        setIsPlaying(true);
         return;
       }
 
-      let audioUrl = item.audioUrl || streamCacheRef.current.get(item.id) || null;
+      let audioUrl = cachedUrl;
       if (!audioUrl) {
         const links = await fetchStreamLinks(item.id);
         if (requestId !== requestIdRef.current || window.__GRB_VIDEO_MODE__) return;
@@ -572,14 +575,16 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           audioRef.current.pause();
           audioRef.current.src = audioUrl;
           audioRef.current.load();
-          audioRef.current.muted = true;
+          audioRef.current.muted = false;
+          audioRef.current.volume = 1;
           await audioRef.current.play();
           if (requestId !== requestIdRef.current || window.__GRB_VIDEO_MODE__) {
             audioRef.current.pause();
             return;
           }
-          audioRef.current.muted = false;
-          audioRef.current.volume = 1;
+          setStatus('ready');
+          setIsPlaying(true);
+          setSafePlaybackState('playing');
           if (upNextRef.current[0]) {
             void prefetchNextAudio(upNextRef.current[0]);
           }
@@ -601,6 +606,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   const playNext = useCallback(() => {
     userPausedRef.current = false;
+    setIsPlaying(true);
+    setSafePlaybackState('playing');
     const requestId = requestIdRef.current;
     const next = upNextRef.current[0];
     if (next) {
@@ -617,6 +624,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const playPrevious = useCallback(() => {
     userPausedRef.current = false;
     autoAdvanceLockRef.current = null;
+    setIsPlaying(true);
+    setSafePlaybackState('playing');
     const current = currentItemRef.current;
     if (!current) return;
     const queue = queueRef.current;
@@ -753,8 +762,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         'play',
         () => {
           userPausedRef.current = false;
-          if (window.__GRB_VIDEO_MODE__ && !document.hidden) {
-            window.dispatchEvent(new Event('grb-video-play'));
+          if (!document.hidden) {
+            window.dispatchEvent(new Event('grb-switch-to-video'));
             setIsPlaying(true);
             setSafePlaybackState('playing');
           } else {
