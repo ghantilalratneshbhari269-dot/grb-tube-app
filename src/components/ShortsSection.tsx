@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, ChevronsDown, Heart, Loader2, RefreshCw, Share2, UserPlus, Volume2, VolumeX, Zap } from 'lucide-react';
-import { fetchStreamLinks, searchVideosPaginated, type FeedItem } from '@/lib/youtube';
+import { fetchStreamLinks, searchVideos, searchVideosPaginated, type FeedItem } from '@/lib/youtube';
 import { usePlayer } from '@/context/playerContext';
 
 const SEEN_STORAGE_KEY = 'grb_seen_shorts_v2';
@@ -8,42 +8,102 @@ const FOLLOWED_CHANNELS_KEY = 'grb_followed_channels_v1';
 const MAX_SEEN_HISTORY = 1500;
 const KEEP_PREVIOUS_COUNT = 2;
 
-// Strictly Original Indian (Bhojpuri, Hindi, Punjabi) official labels & creator shorts
-const SHORTS_TOPICS = [
-  'Wave Music Bhojpuri official #shorts',
-  'Worldwide Records Bhojpuri #shorts',
-  'Saregama Hum Bhojpuri #shorts',
-  'T-Series Hamaar Bhojpuri #shorts',
-  'Pawan Singh official #shorts',
-  'Khesari Lal Yadav official #shorts',
-  'Shilpi Raj Bhojpuri #shorts',
-  'Neelkamal Singh Bhojpuri #shorts',
-  'Ritesh Pandey Bhojpuri #shorts',
-  'Arvind Akela Kallu #shorts',
-  'Bhojpuri new song 2026 #shorts',
-  'T-Series Hindi official #shorts',
-  'Sony Music India #shorts',
-  'Zee Music Company #shorts',
-  'Arijit Singh Hindi song #shorts',
-  'Jubin Nautiyal official #shorts',
-  'Hindi Bollywood new song 2026 #shorts',
-  'Speed Records Punjabi #shorts',
-  'White Hill Music Punjabi #shorts',
-  'Diljit Dosanjh Karan Aujla #shorts',
-  'Bhojpuri arkestra dance India #shorts',
-  'Bhojpuri shayari status India #shorts',
-  'Desi Hindi comedy India #shorts',
-  'Haryanvi new song 2026 #shorts',
+type ShortsCategoryId = 'all' | 'bhojpuri' | 'hindi' | 'punjabi' | 'romantic' | 'dj' | 'sad';
+
+const SHORTS_CATEGORIES: Array<{ id: ShortsCategoryId; label: string }> = [
+  { id: 'all', label: 'सभी' },
+  { id: 'bhojpuri', label: 'भोजपुरी' },
+  { id: 'hindi', label: 'हिंदी' },
+  { id: 'punjabi', label: 'पंजाबी' },
+  { id: 'romantic', label: 'रोमांटिक' },
+  { id: 'dj', label: 'DJ' },
+  { id: 'sad', label: 'सैड' },
 ];
 
-const QUERY_MODIFIERS = [
-  '',
-  'latest 2026',
-  'official',
-  'new song',
-  'trending India',
-  'superhit',
-];
+const SHORTS_POOLS: Record<Exclude<ShortsCategoryId, 'all'>, string[]> = {
+  bhojpuri: [
+    'Wave Music Bhojpuri official #shorts',
+    'Worldwide Records Bhojpuri #shorts',
+    'Saregama Hum Bhojpuri #shorts',
+    'T-Series Hamaar Bhojpuri #shorts',
+    'Pawan Singh official #shorts',
+    'Khesari Lal Yadav official #shorts',
+    'Shilpi Raj Bhojpuri #shorts',
+    'Neelkamal Singh Bhojpuri #shorts',
+    'Ritesh Pandey Bhojpuri #shorts',
+    'Arvind Akela Kallu #shorts',
+    'Bhojpuri new song 2026 #shorts',
+    'Bhojpuri arkestra dance India #shorts',
+    'Bhojpuri shayari status India #shorts',
+  ],
+  hindi: [
+    'T-Series Hindi official #shorts',
+    'Sony Music India #shorts',
+    'Zee Music Company #shorts',
+    'Arijit Singh Hindi song #shorts',
+    'Jubin Nautiyal official #shorts',
+    'Hindi Bollywood new song 2026 #shorts',
+    'Desi Hindi comedy India #shorts',
+  ],
+  punjabi: [
+    'Speed Records Punjabi #shorts',
+    'White Hill Music Punjabi #shorts',
+    'Diljit Dosanjh Karan Aujla #shorts',
+    'Punjabi new song 2026 #shorts',
+    'Haryanvi new song 2026 #shorts',
+  ],
+  romantic: [
+    'Hindi romantic song status #shorts',
+    'Bhojpuri romantic song #shorts',
+    'Punjabi romantic status #shorts',
+    'Arijit Singh love song #shorts',
+    'Jubin Nautiyal romantic #shorts',
+  ],
+  dj: [
+    'Bhojpuri DJ remix song #shorts',
+    'Hindi DJ party song #shorts',
+    'Punjabi DJ hits #shorts',
+    'Desi dance DJ remix #shorts',
+  ],
+  sad: [
+    'Hindi sad song status #shorts',
+    'Bhojpuri sad song #shorts',
+    'Pawan Singh sad song #shorts',
+    'Khesari Lal sad status #shorts',
+    'Punjabi sad song status #shorts',
+  ],
+};
+
+function buildShortsPool(category: ShortsCategoryId): string[] {
+  if (category === 'bhojpuri') {
+    return [...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.dj];
+  }
+  if (category === 'hindi') {
+    return [...SHORTS_POOLS.hindi, ...SHORTS_POOLS.romantic, ...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.bhojpuri];
+  }
+  if (category === 'punjabi') {
+    return [...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.dj, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.bhojpuri];
+  }
+  if (category === 'romantic') {
+    return [...SHORTS_POOLS.romantic, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.punjabi];
+  }
+  if (category === 'dj') {
+    return [...SHORTS_POOLS.dj, ...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.hindi];
+  }
+  if (category === 'sad') {
+    return [...SHORTS_POOLS.sad, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.punjabi];
+  }
+  return [
+    ...SHORTS_POOLS.bhojpuri,
+    ...SHORTS_POOLS.hindi,
+    ...SHORTS_POOLS.punjabi,
+    ...SHORTS_POOLS.romantic,
+    ...SHORTS_POOLS.dj,
+    ...SHORTS_POOLS.sad,
+  ];
+}
+
+const QUERY_MODIFIERS = ['', 'latest 2026', 'official', 'new song', 'trending India', 'superhit'];
 
 function getSeenIds(): Set<string> {
   try {
@@ -91,10 +151,8 @@ function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
   const longOrFakePattern =
     /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full movie|episode|reupload|compilation|reaction video|teaser reaction|part\s*\d+\s*of\s*\d+)/i;
 
-  // Reject non-Indian foreign scripts (Cyrillic/Russian, Arabic, CJK, Hangul, Thai)
   const foreignScriptPattern = /[\u0400-\u04FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0E00-\u0E7F]/;
 
-  // Require Devanagari/Gurmukhi or recognizable Indian music/creator context
   const indianContextPattern =
     /([\u0900-\u097F\u0A00-\u0A7F]|bhojpuri|hindi|punjabi|haryanvi|desi|india|indian|bollywood|pawan|khesari|shilpi|neelkamal|ritesh|kallu|amrapali|akanksha|kajal|nirahua|manoj|arijit|jubin|neha|badshah|diljit|karan|sidhu|wave music|worldwide|saregama|t-series|zee music|sony music|speed records|tips|yrf|grb|bihar|up|punjab|patna|dj|geet|gana|pyar|dil|jaan|saajan|piya|holi|chaita|vivah|shaadi|shayari)/i;
 
@@ -132,6 +190,7 @@ function formatSeconds(sec?: number): string {
 
 export default function ShortsSection() {
   const player = usePlayer();
+  const [activeCategory, setActiveCategory] = useState<ShortsCategoryId>('all');
   const [shorts, setShorts] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -147,9 +206,11 @@ export default function ShortsSection() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const advancingRef = useRef(false);
   const fetchingRef = useRef(false);
+  const fetchTimerRef = useRef<number | null>(null);
   const activeIndexRef = useRef(0);
   const shortsRef = useRef<FeedItem[]>([]);
-  const topicCursorRef = useRef(Math.floor(Math.random() * SHORTS_TOPICS.length));
+  const poolRef = useRef<string[]>(buildShortsPool('all'));
+  const topicCursorRef = useRef(0);
   const pageTokensRef = useRef<Record<string, string | null>>({});
 
   activeIndexRef.current = activeIndex;
@@ -162,7 +223,6 @@ export default function ShortsSection() {
     }
   }, []);
 
-  // Stop Shorts immediately on ANY app switch, minimize, blur, or Android onPause signal
   useEffect(() => {
     const pauseShorts = () => {
       setIsAppVisible(false);
@@ -210,8 +270,8 @@ export default function ShortsSection() {
     const orders: Array<'relevance' | 'date' | 'viewCount'> = ['relevance', 'date', 'viewCount'];
 
     const followed = getFollowedChannels();
-    const dynamicTopics = [...SHORTS_TOPICS];
-    if (followed.length > 0) {
+    const dynamicTopics = [...poolRef.current];
+    if (followed.length > 0 && activeCategory === 'all') {
       const randomFollowed = followed[Math.floor(Math.random() * followed.length)];
       dynamicTopics.unshift(`${randomFollowed} #shorts`);
     }
@@ -232,24 +292,31 @@ export default function ShortsSection() {
 
     const results = await Promise.allSettled(
       batch.map(async ({ query, order, token }) => {
-        const page = await searchVideosPaginated(query, order, token);
-        const key = `${query}::${order}`;
-        pageTokensRef.current[key] = page.nextPageToken;
-        return page.videos;
+        try {
+          const page = await searchVideosPaginated(query, order, token);
+          const key = `${query}::${order}`;
+          pageTokensRef.current[key] = page.nextPageToken;
+          if (page.videos.length > 0) return page.videos;
+        } catch {}
+        return await searchVideos(query, order);
       })
     );
 
     const unseen: FeedItem[] = [];
+    const seenFallback: FeedItem[] = [];
     const localIds = new Set<string>();
 
     for (const res of results) {
       if (res.status !== 'fulfilled') continue;
       const genuine = filterGenuineShorts(res.value);
       for (const item of genuine) {
-        if (localIds.has(item.id)) continue;
-        if (seenHistory.has(item.id) || currentQueueIds.has(item.id)) continue;
+        if (localIds.has(item.id) || currentQueueIds.has(item.id)) continue;
         localIds.add(item.id);
-        unseen.push(item);
+        if (seenHistory.has(item.id)) {
+          seenFallback.push(item);
+        } else {
+          unseen.push(item);
+        }
       }
     }
 
@@ -263,13 +330,22 @@ export default function ShortsSection() {
       }
     }
 
-    return shuffleItems(unseen);
-  }, []);
+    const finalItems = unseen.length > 0 ? unseen : seenFallback;
+    return shuffleItems(finalItems);
+  }, [activeCategory]);
 
   const loadShorts = useCallback(
     async (append = false) => {
       if (fetchingRef.current) return;
       fetchingRef.current = true;
+
+      if (fetchTimerRef.current) window.clearTimeout(fetchTimerRef.current);
+      fetchTimerRef.current = window.setTimeout(() => {
+        fetchingRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+      }, 10_000);
+
       if (append) {
         setLoadingMore(true);
       } else {
@@ -293,6 +369,10 @@ export default function ShortsSection() {
       } catch {
         // keep current queue
       } finally {
+        if (fetchTimerRef.current) {
+          window.clearTimeout(fetchTimerRef.current);
+          fetchTimerRef.current = null;
+        }
         fetchingRef.current = false;
         setLoading(false);
         setLoadingMore(false);
@@ -301,9 +381,28 @@ export default function ShortsSection() {
     [fetchFreshBatch]
   );
 
-  useEffect(() => {
+  const handleSelectCategory = (catId: ShortsCategoryId) => {
+    if (catId === activeCategory && shorts.length > 0) return;
+    setActiveCategory(catId);
+    poolRef.current = buildShortsPool(catId);
+    topicCursorRef.current = 0;
+    pageTokensRef.current = {};
+    fetchingRef.current = false;
+    setShorts([]);
     void loadShorts(false);
-  }, [loadShorts]);
+  };
+
+  useEffect(() => {
+    poolRef.current = buildShortsPool(activeCategory);
+    topicCursorRef.current = 0;
+    void loadShorts(false);
+    return () => {
+      if (fetchTimerRef.current) {
+        window.clearTimeout(fetchTimerRef.current);
+        fetchTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const current = shorts[activeIndex];
@@ -429,25 +528,47 @@ export default function ShortsSection() {
 
   return (
     <div className="relative flex h-full w-full flex-col bg-black">
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/35 to-transparent px-3.5 py-3">
-        <div className="pointer-events-auto flex items-center gap-2">
-          <span className="flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
-            <Zap className="h-3 w-3 fill-white" /> SHORTS
-          </span>
-          {followedChannels.length > 0 && (
-            <span className="rounded-full bg-black/60 px-2.5 py-1 text-[10px] font-bold text-cyan-300 backdrop-blur-sm">
-              Following: {followedChannels.length}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-2 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-3.5 py-2.5">
+        <div className="flex items-center justify-between">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <span className="flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-black tracking-wide text-white shadow">
+              <Zap className="h-3 w-3 fill-white" /> SHORTS
             </span>
-          )}
+            {followedChannels.length > 0 && (
+              <span className="rounded-full bg-black/60 px-2.5 py-1 text-[10px] font-bold text-cyan-300 backdrop-blur-sm">
+                Following: {followedChannels.length}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadShorts(false)}
+            aria-label="Refresh Shorts"
+            className="pointer-events-auto rounded-full bg-black/55 p-2 text-cyan-300 backdrop-blur-sm active:scale-95"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading || loadingMore ? 'animate-spin' : ''}`} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadShorts(false)}
-          aria-label="Refresh Shorts"
-          className="pointer-events-auto rounded-full bg-black/55 p-2 text-cyan-300 backdrop-blur-sm active:scale-95"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading || loadingMore ? 'animate-spin' : ''}`} />
-        </button>
+
+        <div className="no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {SHORTS_CATEGORIES.map((cat) => {
+            const isActive = cat.id === activeCategory;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => handleSelectCategory(cat.id)}
+                className={`whitespace-nowrap rounded-full px-3 py-1 text-[10px] font-bold backdrop-blur-sm transition active:scale-95 ${
+                  isActive
+                    ? 'bg-white text-black shadow'
+                    : 'bg-black/55 text-zinc-200 hover:bg-black/75'
+                }`}
+              >
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {loading && shorts.length === 0 ? (
