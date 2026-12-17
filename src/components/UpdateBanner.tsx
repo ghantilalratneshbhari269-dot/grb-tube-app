@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Sparkles, X } from 'lucide-react';
 
 const REPO = 'ghantilalratneshbihari269-dot/grb-tube-app';
-const VERSION_JSON_URL = `https://github.com/${REPO}/releases/download/latest-apk/version.json`;
-const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/tags/latest-apk`;
-const ALL_RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=3`;
-const DEFAULT_APK_URL = `https://github.com/${REPO}/releases/download/latest-apk/GRB-Tube-latest.apk`;
-const CURRENT_BUILD = Number(import.meta.env.VITE_APP_BUILD_NUM || 0);
-const CACHE_KEY = 'grb_update_check_cache_v3';
+const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+const LATEST_VERSION_JSON_URL = `https://github.com/${REPO}/releases/latest/download/version.json`;
+const ALL_RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=5`;
+const DEFAULT_APK_URL = `https://github.com/${REPO}/releases/latest/download/GRB-Tube-latest.apk`;
+
+const RAW_BUILD = Number(import.meta.env.VITE_APP_BUILD_NUM || 0);
+const CURRENT_BUILD = Number.isFinite(RAW_BUILD) && RAW_BUILD > 0 ? RAW_BUILD : 0;
+const CACHE_KEY = 'grb_update_check_cache_v6';
 
 interface CachedRelease {
   build: number;
@@ -18,7 +20,12 @@ interface CachedRelease {
 function readCache(): CachedRelease | null {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
-    return raw ? (JSON.parse(raw) as CachedRelease) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedRelease;
+    if (typeof parsed?.build === 'number' && Number.isFinite(parsed.build)) {
+      return parsed;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -30,17 +37,36 @@ function writeCache(data: CachedRelease) {
   } catch {}
 }
 
+function extractBuildNumber(text: string): number {
+  if (!text) return 0;
+  const tagMatch = text.match(/^v(\d+)$/i);
+  if (tagMatch) return Number(tagMatch[1]);
+  const buildMatch = text.match(/Build\s*#\s*(\d+)/i);
+  if (buildMatch) return Number(buildMatch[1]);
+  const anyVMatch = text.match(/\bv(\d+)\b/i);
+  if (anyVMatch) return Number(anyVMatch[1]);
+  return 0;
+}
+
 function parseReleasePayload(data: {
   name?: string;
   body?: string;
   tag_name?: string;
   assets?: Array<{ name?: string; browser_download_url?: string }>;
 }) {
-  const text = `${data?.name || ''} ${data?.body || ''} ${data?.tag_name || ''}`;
-  const match = text.match(/(?:Build\s*#|v)(\d+)/i);
-  const buildNum = match ? Number(match[1]) : 0;
-  const apkAsset = data?.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
-  const url = apkAsset?.browser_download_url || DEFAULT_APK_URL;
+  const fromTag = extractBuildNumber(String(data?.tag_name || '').trim());
+  const fromName = extractBuildNumber(String(data?.name || ''));
+  const fromBody = extractBuildNumber(String(data?.body || ''));
+  const buildNum = fromTag || fromName || fromBody;
+
+  const apkAsset = data?.assets?.find((a) =>
+    String(a?.name || '').toLowerCase().endsWith('.apk')
+  );
+  const url =
+    apkAsset?.browser_download_url && !apkAsset.browser_download_url.includes('/latest-apk/')
+      ? apkAsset.browser_download_url
+      : DEFAULT_APK_URL;
+
   return { buildNum, url };
 }
 
@@ -71,7 +97,7 @@ export default function UpdateBanner() {
       if (!manual && cached && Date.now() - cached.checkedAt < 120_000) {
         if (cached.build > CURRENT_BUILD) {
           setLatestBuild(cached.build);
-          setApkUrl(cached.apkUrl);
+          setApkUrl(cached.apkUrl || DEFAULT_APK_URL);
         }
         return;
       }
@@ -84,37 +110,25 @@ export default function UpdateBanner() {
       let foundUrl = DEFAULT_APK_URL;
       let rateLimited = false;
 
-      // 1. पहले version.json डायरेक्ट चेक करें (बिना GitHub API लिमिट और बिना कैश के)
+      // 1. पहले GitHub Releases Latest API (WebView में CORS ब्लॉक नहीं होता)
       try {
-        const res = await fetch(`${VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) {
-          const data = (await res.json()) as { build?: number; apkUrl?: string };
-          if (typeof data?.build === 'number' && data.build > 0) {
-            remoteBuild = data.build;
-            if (data.apkUrl) foundUrl = data.apkUrl;
+        const res = await fetch(`${LATEST_RELEASE_API}?t=${Date.now()}`, {
+          headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        });
+        if (res.status === 403 || res.status === 429) {
+          rateLimited = true;
+        } else if (res.ok) {
+          const data = await res.json();
+          const parsed = parseReleasePayload(data);
+          if (parsed.buildNum > 0) {
+            remoteBuild = parsed.buildNum;
+            foundUrl = parsed.url;
           }
         }
       } catch {}
 
-      // 2. बैकअप: GitHub Releases API (latest-apk)
-      if (remoteBuild === 0) {
-        try {
-          const res = await fetch(`${RELEASE_API}?t=${Date.now()}`, {
-            headers: { Accept: 'application/vnd.github+json' },
-            cache: 'no-store',
-          });
-          if (res.status === 403 || res.status === 429) {
-            rateLimited = true;
-          } else if (res.ok) {
-            const data = await res.json();
-            const parsed = parseReleasePayload(data);
-            remoteBuild = parsed.buildNum;
-            foundUrl = parsed.url;
-          }
-        } catch {}
-      }
-
-      // 3. बैकअप: सभी हाल के Releases में सबसे नया वर्ज़न ढूँढें
+      // 2. बैकअप: सभी हाल के Releases की लिस्ट (अगर 'latest' न मिले)
       if (remoteBuild === 0 && !rateLimited) {
         try {
           const res = await fetch(`${ALL_RELEASES_API}&t=${Date.now()}`, {
@@ -125,10 +139,33 @@ export default function UpdateBanner() {
             rateLimited = true;
           } else if (res.ok) {
             const list = await res.json();
-            if (Array.isArray(list) && list.length > 0) {
-              const parsed = parseReleasePayload(list[0]);
-              remoteBuild = parsed.buildNum;
-              foundUrl = parsed.url;
+            if (Array.isArray(list)) {
+              for (const item of list) {
+                const parsed = parseReleasePayload(item);
+                if (parsed.buildNum > remoteBuild) {
+                  remoteBuild = parsed.buildNum;
+                  foundUrl = parsed.url;
+                }
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // 3. आखिरी बैकअप: version.json डायरेक्ट (अगर API रेट-लिमिट पर हो)
+      if (remoteBuild === 0) {
+        try {
+          const res = await fetch(`${LATEST_VERSION_JSON_URL}?t=${Date.now()}`, {
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { build?: number; apkUrl?: string };
+            if (typeof data?.build === 'number' && Number.isFinite(data.build) && data.build > 0) {
+              remoteBuild = data.build;
+              foundUrl =
+                data.apkUrl && !data.apkUrl.includes('/latest-apk/')
+                  ? data.apkUrl
+                  : DEFAULT_APK_URL;
             }
           }
         } catch {}
