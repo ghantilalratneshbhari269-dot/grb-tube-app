@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import AppHeader from '@/components/AppHeader';
 import SearchBar from '@/components/SearchBar';
 import SectionTabs from '@/components/SectionTabs';
 import SortFilterBar from '@/components/SortFilterBar';
 import BottomNav from '@/components/BottomNav';
-import FullscreenPlayer from '@/components/FullscreenPlayer';
 import UpdateBanner from '@/components/UpdateBanner';
 import TubeSection from '@/components/TubeSection';
 import ShortsSection from '@/components/ShortsSection';
@@ -12,7 +11,6 @@ import GramSection from '@/components/GramSection';
 import StudioSection from '@/components/StudioSection';
 import ProfileSection from '@/components/ProfileSection';
 import { PlayerProvider } from '@/context/PlayerContext';
-import { usePlayer } from '@/context/playerContext';
 import { DEFAULT_FEED_QUERY } from '@/data/feed';
 import { SECTIONS, type SectionId } from '@/data/sections';
 import type { SearchSort } from '@/lib/youtube';
@@ -23,26 +21,7 @@ function AppShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [feedQuery, setFeedQuery] = useState(DEFAULT_FEED_QUERY);
   const [sort, setSort] = useState<SearchSort>('relevance');
-  const [expanded, setExpanded] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
-  const player = usePlayer();
-
-  useEffect(() => {
-    if (!player.track) setExpanded(false);
-  }, [player.track]);
-
-  useEffect(() => {
-    if (!expanded) return;
-    window.history.pushState({ grbPlayer: 'expanded' }, '');
-    const onPopState = () => setExpanded(false);
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [expanded]);
-
-  const minimizePlayer = () => {
-    if (window.history.state?.grbPlayer === 'expanded') window.history.back();
-    else setExpanded(false);
-  };
 
   const handleSearch = (query: string) => {
     setFeedQuery(query);
@@ -77,9 +56,7 @@ function AppShell() {
           <TubeSection
             query={feedQuery}
             sort={sort}
-            isFullscreenOpen={expanded}
             onSelectQuery={setFeedQuery}
-            onExpandFull={() => setExpanded(true)}
           />
         )}
         {section === 'shorts' && <ShortsSection />}
@@ -88,11 +65,11 @@ function AppShell() {
         {section === 'profile' && <ProfileSection />}
       </main>
 
-      {/* Floating GRB AI Button */}
+      {/* Floating GRB AI Button (v87 बैज से ऊपर) */}
       {!aiOpen && (
         <button
           onClick={() => setAiOpen(true)}
-          className="fixed bottom-20 right-4 z-40 flex items-center gap-1.5 rounded-full bg-gradient-to-r from-red-600 via-amber-500 to-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-950/60 active:scale-95"
+          className="fixed bottom-32 right-4 z-40 flex items-center gap-1.5 rounded-full bg-gradient-to-r from-red-600 via-amber-500 to-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-950/60 active:scale-95"
           aria-label="Open GRB AI"
         >
           <span>🤖</span>
@@ -103,7 +80,7 @@ function AppShell() {
       {/* GRB AI Full Overlay Screen */}
       {aiOpen && (
         <div className="fixed inset-0 z-50 mx-auto flex max-w-md flex-col bg-slate-950">
-          <div className="flex items-center justify-end bg-slate-900 px-3 py-1.5 border-b border-slate-800">
+          <div className="flex items-center justify-end border-b border-slate-800 bg-slate-900 px-3 py-1.5">
             <button
               onClick={() => setAiOpen(false)}
               className="rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-red-600"
@@ -117,23 +94,6 @@ function AppShell() {
         </div>
       )}
 
-      {expanded && player.track && (
-        <FullscreenPlayer
-          track={player.track}
-          upNext={player.upNext}
-          queueLoading={player.queueLoading}
-          status={player.status}
-          isPlaying={player.isPlaying}
-          canSkip={player.canSkip}
-          onToggle={player.togglePlayPause}
-          onPrevious={player.playPrevious}
-          onNext={player.playNext}
-          onSeekBy={player.seekBy}
-          onPlayFromQueue={(item) => player.play(item)}
-          onMinimize={minimizePlayer}
-          attachVideoSurface={player.attachVideoSurface}
-        />
-      )}
       <BottomNav active={section} onChange={setSection} />
     </div>
   );
