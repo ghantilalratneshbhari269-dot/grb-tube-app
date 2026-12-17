@@ -14,39 +14,118 @@ const SEEN_HISTORY_KEY = 'grb_seen_feed_history_v2';
 const MAX_SEEN_IDS = 600;
 const INSTANT_TOP_COUNT = 3;
 
-const INFINITE_BHOJPURI_QUERIES = [
-  'Bhojpuri New Song 2026',
-  'Pawan Singh New Song 2026',
-  'Khesari Lal Yadav New Song 2026',
-  'Shilpi Raj New Bhojpuri Song',
-  'Neelkamal Singh New Song 2026',
-  'Arvind Akela Kallu New Song',
-  'Pramod Premi Yadav New Song',
-  'Ritesh Pandey New Bhojpuri Song',
-  'Bhojpuri DJ Remix Song 2026',
-  'Bhojpuri Sad Song 2026',
-  'Wave Music Bhojpuri New Song',
-  'T-Series Hamaar Bhojpuri New Song',
-  'Saregama Hum Bhojpuri New Song',
-  'Samar Singh New Bhojpuri Song',
-  'Ankush Raja New Song 2026',
-];
+const CATEGORY_POOLS = {
+  bhojpuri: [
+    'Bhojpuri New Song 2026',
+    'Pawan Singh New Song 2026',
+    'Khesari Lal Yadav New Song 2026',
+    'Shilpi Raj New Bhojpuri Song',
+    'Neelkamal Singh New Song 2026',
+    'Arvind Akela Kallu New Song',
+    'Pramod Premi Yadav New Song',
+    'Ritesh Pandey New Bhojpuri Song',
+    'Bhojpuri DJ Remix Song 2026',
+    'Bhojpuri Sad Song 2026',
+    'Wave Music Bhojpuri New Song',
+    'T-Series Hamaar Bhojpuri New Song',
+    'Saregama Hum Bhojpuri New Song',
+    'Samar Singh New Bhojpuri Song',
+    'Ankush Raja New Song 2026',
+    'Gunjan Singh New Bhojpuri Song',
+    'Tuntun Yadav New Song 2026',
+  ],
+  hindi: [
+    'Bollywood New Songs 2026',
+    'T-Series Latest Hindi Songs',
+    'Arijit Singh Best Songs',
+    'Jubin Nautiyal New Songs',
+    'Neha Kakkar Hit Songs',
+    'Bollywood Dance Hits 2026',
+    '90s Bollywood Evergreen Songs',
+    'Latest Hindi Film Songs 2026',
+    'Atif Aslam Best Hindi Songs',
+    'Shreya Ghoshal Hit Songs',
+  ],
+  romantic: [
+    'Hindi Romantic Songs 2026',
+    'Bollywood Love Songs 2026',
+    'Arijit Singh Romantic Hits',
+    'Jubin Nautiyal Love Songs',
+    '90s Romantic Bollywood Songs',
+    'Best Hindi Love Songs Ever',
+    'Bhojpuri Romantic Song 2026',
+    'Punjabi Romantic Songs 2026',
+  ],
+  dj: [
+    'Hindi DJ Remix Party Songs 2026',
+    'Bollywood Party Songs 2026',
+    'Bhojpuri DJ Remix Song 2026',
+    'Punjabi DJ Party Hits 2026',
+    'Non Stop DJ Remix Song 2026',
+    'Desi DJ Bass Boosted Songs',
+    'Wedding Dance Songs Hindi DJ',
+  ],
+  punjabi: [
+    'Punjabi New Song 2026',
+    'Punjabi DJ Party Hits 2026',
+    'Diljit Dosanjh Hit Songs',
+    'AP Dhillon New Songs',
+    'Karan Aujla New Song 2026',
+    'Sidhu Moose Wala Best Songs',
+    'Punjabi Romantic Songs 2026',
+    'Latest Punjabi Hits 2026',
+  ],
+  sad: [
+    'Hindi Sad Songs Heart Touching',
+    'Arijit Singh Sad Songs',
+    'Bhojpuri Sad Song 2026',
+    'Pawan Singh Sad Song',
+    'Khesari Lal Sad Song',
+    'Punjabi Sad Songs Heart Touching',
+    'Breakup Songs Hindi 2026',
+    'Emotional Hindi Songs 2026',
+  ],
+};
 
-const INFINITE_HINDI_QUERIES = [
-  'Bollywood New Songs 2026',
-  'Hindi Romantic Songs 2026',
-  'Arijit Singh Best Songs',
-  'Hindi DJ Remix Party Songs 2026',
-  'T-Series Latest Hindi Songs',
-  'Hindi Sad Songs Heart Touching',
-  'Bollywood Dance Hits 2026',
-  'Jubin Nautiyal New Songs',
-  'Neha Kakkar Hit Songs',
-  '90s Bollywood Evergreen Songs',
-];
+function buildPoolForQuery(query: string): string[] {
+  const q = query.toLowerCase();
 
-function isHindiText(text: string): boolean {
-  return /(hindi|bollywood|arijit|jubin|neha kakkar|t-series latest hindi|romantic hindi|90s bollywood)/i.test(text);
+  // 1. रोमांटिक / लव
+  if (/(romantic|love|pyar|ishq|रोमांटिक|लव|प्यार)/.test(q)) {
+    return [...CATEGORY_POOLS.romantic, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.bhojpuri];
+  }
+  // 2. DJ / पार्टी / रीमिक्स
+  if (/(dj|remix|party|dance|रीमिक्स|पार्टी|डांस)/.test(q)) {
+    return [...CATEGORY_POOLS.dj, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.bhojpuri, ...CATEGORY_POOLS.hindi];
+  }
+  // 3. सैड / दर्द / बेवफ़ा
+  if (/(sad|bewafa|dard|breakup|emotional|सैड|दर्द|बेवफा)/.test(q)) {
+    return [...CATEGORY_POOLS.sad, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.bhojpuri, ...CATEGORY_POOLS.punjabi];
+  }
+  // 4. पंजाबी
+  if (/(punjabi|पंजाबी|diljit|karan aujla|moose wala|ap dhillon)/.test(q)) {
+    return [...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.dj, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.bhojpuri];
+  }
+  // 5. हिंदी / बॉलीवुड
+  if (/(hindi|bollywood|हिंदी|बॉलीवुड|arijit|jubin|neha kakkar|t-series latest hindi|90s)/.test(q)) {
+    return [...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.romantic, ...CATEGORY_POOLS.dj, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.bhojpuri];
+  }
+  // 6. भोजपुरी (या डिफ़ॉल्ट)
+  if (/(bhojpuri|भोजपुरी|pawan|khesari|shilpi|neelkamal|kallu|pramod|ritesh|samar|ankush|gunjan|tuntun)/.test(q)) {
+    return [...CATEGORY_POOLS.bhojpuri, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.romantic, ...CATEGORY_POOLS.dj];
+  }
+
+  // 7. कस्टम सर्च: पहले उसी सर्च से जुड़े वेरिएशन, फिर मिक्स
+  const clean = query.trim();
+  return [
+    `${clean} new song 2026`,
+    `${clean} best hits`,
+    `${clean} remix`,
+    `${clean} top songs`,
+    ...CATEGORY_POOLS.hindi,
+    ...CATEGORY_POOLS.bhojpuri,
+    ...CATEGORY_POOLS.punjabi,
+  ];
 }
 
 function readSeenIds(): Set<string> {
@@ -95,13 +174,16 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
   const controllerRef = useRef<AbortController | null>(null);
   const nextPageTokenRef = useRef<string | null>(null);
   const activeQueryRef = useRef<string>(query);
+  const poolRef = useRef<string[]>(buildPoolForQuery(query));
   const poolIndexRef = useRef<number>(0);
   const loadingMoreRef = useRef(false);
+  const loadingTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     controllerRef.current = controller;
     activeQueryRef.current = query;
+    poolRef.current = buildPoolForQuery(query);
     nextPageTokenRef.current = null;
     poolIndexRef.current = 0;
     loadingMoreRef.current = false;
@@ -112,7 +194,7 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
     loadFeed(query, controller.signal, sort)
       .then((page) => {
         if (controller.signal.aborted) return;
-        nextPageTokenRef.current = page.nextPageToken;
+        nextPageTokenRef.current = page.nextPageToken || null;
         setHasMore(true);
         if (page.videos.length > 0) {
           setFeed({ items: prioritizeUnseenBelowTop(page.videos), source: 'live' });
@@ -130,15 +212,19 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
     return () => {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
+      if (loadingTimerRef.current) {
+        window.clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
+      }
     };
   }, [query, sort, attempt]);
 
   const getNextPoolQuery = useCallback(() => {
-    const pool = isHindiText(query) ? INFINITE_HINDI_QUERIES : INFINITE_BHOJPURI_QUERIES;
+    const pool = poolRef.current;
     const nextQ = pool[poolIndexRef.current % pool.length];
     poolIndexRef.current += 1;
     return nextQ;
-  }, [query]);
+  }, []);
 
   const loadMore = useCallback(() => {
     const controller = controllerRef.current;
@@ -146,6 +232,12 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
 
     loadingMoreRef.current = true;
     setLoadingMore(true);
+
+    if (loadingTimerRef.current) window.clearTimeout(loadingTimerRef.current);
+    loadingTimerRef.current = window.setTimeout(() => {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }, 10_000);
 
     const hasToken = Boolean(nextPageTokenRef.current);
     const targetQuery = hasToken ? activeQueryRef.current : getNextPoolQuery();
@@ -155,34 +247,62 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
       activeQueryRef.current = targetQuery;
     }
 
-    loadFeed(targetQuery, controller.signal, sort, targetToken)
-      .then((page) => {
+    const runLoad = async () => {
+      let addedCount = 0;
+      let nextToken: string | null = null;
+
+      try {
+        const page = await loadFeed(targetQuery, controller.signal, sort, targetToken);
         if (controller.signal.aborted) return;
-        const seen = readSeenIds();
-        setFeed((current) => {
-          const known = new Set(current.items.map((item) => item.id));
-          const unseen = page.videos.filter((item) => !known.has(item.id) && !seen.has(item.id));
-          const fallback = page.videos.filter((item) => !known.has(item.id) && seen.has(item.id));
-          const toAdd = unseen.length > 0 ? unseen : fallback;
-          if (toAdd.length > 0) {
-            saveSeenIds(toAdd.map((v) => v.id));
-            return { items: [...current.items, ...toAdd], source: 'live' };
-          }
-          return current;
-        });
-        nextPageTokenRef.current = page.nextPageToken || null;
-        setHasMore(true);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          nextPageTokenRef.current = null;
-          setHasMore(true);
+        nextToken = page.nextPageToken || null;
+        if (page.videos.length > 0) {
+          setFeed((current) => {
+            const known = new Set(current.items.map((item) => item.id));
+            const fresh = page.videos.filter((item) => !known.has(item.id));
+            if (fresh.length === 0) return current;
+            addedCount = fresh.length;
+            saveSeenIds(fresh.map((v) => v.id));
+            return { items: [...current.items, ...fresh], source: 'live' };
+          });
         }
-      })
-      .finally(() => {
-        loadingMoreRef.current = false;
-        setLoadingMore(false);
-      });
+      } catch {}
+
+      if (!controller.signal.aborted && addedCount === 0) {
+        for (let tries = 0; tries < 2 && addedCount === 0; tries += 1) {
+          const backupQuery = getNextPoolQuery();
+          activeQueryRef.current = backupQuery;
+          try {
+            const backupVideos = await searchVideos(backupQuery, sort);
+            if (controller.signal.aborted) return;
+            if (backupVideos.length > 0) {
+              setFeed((current) => {
+                const known = new Set(current.items.map((item) => item.id));
+                const fresh = backupVideos.filter((item) => !known.has(item.id));
+                if (fresh.length === 0) return current;
+                addedCount = fresh.length;
+                saveSeenIds(fresh.map((v) => v.id));
+                return { items: [...current.items, ...fresh], source: 'live' };
+              });
+            }
+          } catch {}
+        }
+        nextToken = null;
+      }
+
+      if (!controller.signal.aborted) {
+        nextPageTokenRef.current = nextToken;
+        setHasMore(true);
+      }
+    };
+
+    void runLoad().finally(() => {
+      if (loadingTimerRef.current) {
+        window.clearTimeout(loadingTimerRef.current);
+        loadingTimerRef.current = null;
+      }
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    });
   }, [getNextPoolQuery, sort]);
 
   const appendRelatedFor = useCallback(async (playedItem: FeedItem) => {
