@@ -48,7 +48,6 @@ export default function UpdateBanner() {
       let remoteBuild = 0;
       let foundUrl = DEFAULT_APK_URL;
 
-      // 1. सबसे पहले सीधे version.json (कोई API लिमिट नहीं)
       for (const url of VERSION_JSON_URLS) {
         if (remoteBuild > 0) break;
         try {
@@ -60,10 +59,11 @@ export default function UpdateBanner() {
               foundUrl = data.apkUrl || DEFAULT_APK_URL;
             }
           }
-        } catch {}
+        } catch {
+          continue;
+        }
       }
 
-      // 2. बैकअप: GitHub Releases Latest API
       if (remoteBuild === 0) {
         try {
           const res = await fetch(`${LATEST_RELEASE_API}?t=${Date.now()}`, {
@@ -88,7 +88,9 @@ export default function UpdateBanner() {
               foundUrl = apkAsset.browser_download_url;
             }
           }
-        } catch {}
+        } catch {
+          remoteBuild = 0;
+        }
       }
 
       checkingRef.current = false;
