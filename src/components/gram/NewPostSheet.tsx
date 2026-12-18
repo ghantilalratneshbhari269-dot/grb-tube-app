@@ -55,13 +55,17 @@ export default function NewPostSheet({ open, onClose, onCreated }: NewPostSheetP
     setMediaUrl(URL.createObjectURL(selected));
   };
 
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
+  const publishPost = () => {
     if (!canSubmit || !mediaUrl) return;
-    onCreated(trimmedCaption, mediaKind, mediaUrl, mediaKind === 'video' ? null : null);
+    onCreated(trimmedCaption, mediaKind, mediaUrl, null);
     setMediaUrl(null);
     setCaption('');
     onClose();
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    publishPost();
   };
 
   const kinds: { id: MediaKind; label: string; icon: typeof Film }[] = [
@@ -71,27 +75,42 @@ export default function NewPostSheet({ open, onClose, onCreated }: NewPostSheetP
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/90 backdrop-blur-sm"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="नई पोस्ट"
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-md flex-col rounded-t-2xl border-t border-[#2a2a2a] bg-[#141414] shadow-2xl sm:rounded-2xl sm:border"
+        className="flex h-dvh w-full max-w-md flex-col bg-[#101010] shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[#262626] px-4 py-3">
-          <h3 className="text-sm font-bold text-white">नई पोस्ट</h3>
+        {/* सबसे ऊपर फिक्स्ड हेडर: बाएँ बंद (X), बीच में 'नई पोस्ट', दाएँ 'पोस्ट करें / OK' */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[#262626] bg-[#141414] px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="rounded-full bg-[#222222] p-1.5 text-zinc-300 transition hover:bg-white/15 hover:text-white active:scale-95"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <h3 className="text-sm font-bold text-white">नई पोस्ट</h3>
+          </div>
+
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-full p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+            onClick={publishPost}
+            disabled={!canSubmit}
+            className="rounded-full bg-gradient-to-r from-amber-400 to-cyan-400 px-4 py-1.5 text-xs font-black text-black shadow-md shadow-cyan-500/20 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <X className="h-4 w-4" />
+            OK / पोस्ट करें
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-4 pb-10 pt-4">
           <div className="flex gap-2">
             {kinds.map(({ id, label, icon: Icon }) => (
               <button
@@ -104,7 +123,9 @@ export default function NewPostSheet({ open, onClose, onCreated }: NewPostSheetP
                 }}
                 aria-pressed={mediaKind === id}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-2 text-[11px] font-bold transition active:scale-95 ${
-                  mediaKind === id ? 'bg-gradient-to-r from-amber-400 to-cyan-400 text-black' : 'border border-[#333] bg-[#1c1c1c] text-zinc-300'
+                  mediaKind === id
+                    ? 'bg-gradient-to-r from-amber-400 to-cyan-400 text-black'
+                    : 'border border-[#333] bg-[#1c1c1c] text-zinc-300'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -126,13 +147,23 @@ export default function NewPostSheet({ open, onClose, onCreated }: NewPostSheetP
 
           {mediaUrl ? (
             <div className="relative overflow-hidden rounded-xl bg-black">
-              {mediaKind === 'video' && <video src={mediaUrl} controls playsInline preload="metadata" className="aspect-video w-full object-contain" />}
-              {mediaKind === 'image' && <img src={mediaUrl} alt="" className="aspect-square w-full object-contain" />}
+              {mediaKind === 'video' && (
+                <video
+                  src={mediaUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="max-h-64 w-full object-contain"
+                />
+              )}
+              {mediaKind === 'image' && (
+                <img src={mediaUrl} alt="" className="max-h-64 w-full object-contain" />
+              )}
               {mediaKind === 'audio' && <audio src={mediaUrl} controls className="w-full p-3" />}
               <button
                 type="button"
                 onClick={() => setMediaUrl(null)}
-                className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-black"
+                className="absolute right-2 top-2 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-black"
               >
                 बदलें
               </button>
@@ -149,7 +180,9 @@ export default function NewPostSheet({ open, onClose, onCreated }: NewPostSheetP
               <span className="text-sm font-bold text-white">
                 {mediaKind === 'image' ? 'फ़ोटो चुनें' : mediaKind === 'audio' ? 'ऑडियो चुनें' : 'वीडियो चुनें'}
               </span>
-              <span className="flex items-center gap-1 text-[11px] text-zinc-500">8 MB तक, डिवाइस पर सेव होगा</span>
+              <span className="flex items-center gap-1 text-[11px] text-zinc-500">
+                8 MB तक, डिवाइस और ऑनलाइन सेव होगा
+              </span>
             </button>
           )}
 
@@ -179,7 +212,7 @@ export default function NewPostSheet({ open, onClose, onCreated }: NewPostSheetP
           <button
             type="submit"
             disabled={!canSubmit}
-            className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-cyan-400 px-5 py-2.5 text-sm font-bold text-black shadow-lg shadow-cyan-500/20 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-cyan-400 px-5 py-3 text-sm font-black text-black shadow-lg shadow-cyan-500/20 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
           >
             पोस्ट करें
           </button>
