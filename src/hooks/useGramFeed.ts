@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+} from 'firebase/firestore';
 import { loadUserProfile, type GramPost } from '@/data/gram';
+import { auth, db } from '@/lib/firebase';
 import { read, write, STORAGE_KEYS } from '@/lib/localStore';
 
 export type LikeMap = Record<string, { count: number; liked: boolean }>;
@@ -18,6 +28,7 @@ export function useGramFeed() {
   const [comments, setComments] = useState<CommentMap>(() => read<CommentMap>(STORAGE_KEYS.comments, {}));
   const [follows, setFollows] = useState<FollowMap>(() => read<FollowMap>(STORAGE_KEYS.follows, {}));
 
+  // लोकल बैकअप सेव करना
   useEffect(() => {
     write(STORAGE_KEYS.posts, posts);
   }, [posts]);
@@ -31,11 +42,37 @@ export function useGramFeed() {
     write(STORAGE_KEYS.follows, follows);
   }, [follows]);
 
+  // Firebase Firestore से सभी ऑनलाइन पोस्ट रीयल-टाइम में लाना
+  useEffect(() => {
+    const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        if (snapshot.empty) return;
+        const remotePosts: GramPost[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as GramPost;
+          if (!DUMMY_IDS.has(data.id)) {
+            remotePosts.push({ ...data, id: docSnap.id });
+          }
+        });
+        if (remotePosts.length > 0) {
+          setPosts(remotePosts);
+        }
+      },
+      () => {
+        // ऑफ़लाइन होने पर लोकल डेटा काम करता रहेगा
+      }
+    );
+    return () => unsub();
+  }, []);
+
   const addPost = useCallback(
     (caption: string, mediaKind: GramPost['mediaKind'], mediaUrl: string, poster: string | null) => {
       const profile = loadUserProfile();
+      const id = `user-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
       const post: GramPost = {
-        id: `user-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        id,
         kind: 'user',
         author: profile.handle,
         location: 'GRB Gram',
@@ -49,6 +86,12 @@ export function useGramFeed() {
         createdAt: new Date().toISOString(),
       };
       setPosts((previous) => [post, ...previous]);
+
+      // Firestore में भी ऑनलाइन सेव करना
+      setDoc(doc(db, 'posts', id), {
+        ...post,
+        ownerUid: auth.currentUser?.uid ?? null,
+      }).catch(() => {});
     },
     []
   );
@@ -60,6 +103,7 @@ export function useGramFeed() {
       delete next[id];
       return next;
     });
+    deleteDoc(doc(db, 'posts', id)).catch(() => {});
   }, []);
 
   const toggleLike = useCallback((id: string) => {
