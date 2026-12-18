@@ -34,6 +34,8 @@ import { useStudioSongs } from '@/hooks/useStudioSongs';
 import { auth, db } from '@/lib/firebase';
 
 const REPO = 'ghantilalratneshbihari269-dot/grb-tube-app';
+const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+const RELEASES_LIST_API = `https://api.github.com/repos/${REPO}/releases?per_page=1`;
 const VERSION_JSON_URLS = [
   `https://github.com/${REPO}/releases/latest/download/version.json`,
   `https://github.com/${REPO}/releases/download/latest-apk/version.json`,
@@ -41,6 +43,36 @@ const VERSION_JSON_URLS = [
 const DEFAULT_APK_URL = `https://github.com/${REPO}/releases/latest/download/GRB-Tube-latest.apk`;
 const RAW_BUILD = Number(import.meta.env.VITE_APP_BUILD_NUM || 0);
 const CURRENT_BUILD = Number.isFinite(RAW_BUILD) && RAW_BUILD > 0 ? RAW_BUILD : 0;
+
+interface GithubReleaseData {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  assets?: Array<{ name?: string; browser_download_url?: string }>;
+}
+
+function extractBuildNumber(text: string): number {
+  if (!text) return 0;
+  const tagMatch = text.match(/^v(\d+)$/i);
+  if (tagMatch) return Number(tagMatch[1]);
+  const buildMatch = text.match(/Build\s*#\s*(\d+)/i);
+  if (buildMatch) return Number(buildMatch[1]);
+  const anyVMatch = text.match(/\bv(\d+)\b/i);
+  if (anyVMatch) return Number(anyVMatch[1]);
+  return 0;
+}
+
+function parseRelease(data: GithubReleaseData): { build: number; url: string } {
+  const build =
+    extractBuildNumber(String(data?.tag_name || '')) ||
+    extractBuildNumber(String(data?.name || '')) ||
+    extractBuildNumber(String(data?.body || ''));
+  const apkAsset = data?.assets?.find((a) => String(a?.name || '').toLowerCase().endsWith('.apk'));
+  return {
+    build,
+    url: apkAsset?.browser_download_url || DEFAULT_APK_URL,
+  };
+}
 
 declare global {
   interface Window {
@@ -86,7 +118,7 @@ export default function ProfileSection() {
             saveUserProfile(data);
           }
         } catch {
-          // ignore
+          return;
         }
       }
     });
@@ -100,19 +132,54 @@ export default function ProfileSection() {
     let foundBuild = 0;
     let foundUrl = DEFAULT_APK_URL;
 
-    for (const url of VERSION_JSON_URLS) {
-      if (foundBuild > 0) break;
+    try {
+      const res = await fetch(`${LATEST_RELEASE_API}?t=${Date.now()}`, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const parsed = parseRelease((await res.json()) as GithubReleaseData);
+        foundBuild = parsed.build;
+        foundUrl = parsed.url;
+      }
+    } catch {
+      foundBuild = 0;
+    }
+
+    if (foundBuild === 0) {
       try {
-        const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+        const res = await fetch(`${RELEASES_LIST_API}&t=${Date.now()}`, {
+          headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        });
         if (res.ok) {
-          const data = (await res.json()) as { build?: number; apkUrl?: string };
-          if (typeof data?.build === 'number' && data.build > 0) {
-            foundBuild = data.build;
-            foundUrl = data.apkUrl || DEFAULT_APK_URL;
+          const list = (await res.json()) as GithubReleaseData[];
+          if (Array.isArray(list) && list.length > 0) {
+            const parsed = parseRelease(list[0]);
+            foundBuild = parsed.build;
+            foundUrl = parsed.url;
           }
         }
       } catch {
-        // ignore
+        foundBuild = 0;
+      }
+    }
+
+    if (foundBuild === 0) {
+      for (const url of VERSION_JSON_URLS) {
+        if (foundBuild > 0) break;
+        try {
+          const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = (await res.json()) as { build?: number; apkUrl?: string };
+            if (typeof data?.build === 'number' && Number.isFinite(data.build) && data.build > 0) {
+              foundBuild = data.build;
+              foundUrl = data.apkUrl || DEFAULT_APK_URL;
+            }
+          }
+        } catch {
+          continue;
+        }
       }
     }
 
@@ -171,7 +238,9 @@ export default function ProfileSection() {
       try {
         await setDoc(doc(db, 'users', fbUser.uid), cleaned, { merge: true });
       } catch {
-        // ignore
+        setSaving(false);
+        setEditing(false);
+        return;
       }
     }
 
