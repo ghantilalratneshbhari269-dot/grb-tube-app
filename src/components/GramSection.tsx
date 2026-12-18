@@ -98,6 +98,7 @@ export default function GramSection() {
   const poolRef = useRef<string[]>(buildGramPool('all'));
   const cursorRef = useRef(0);
   const pageTokensRef = useRef<Record<string, string | null>>({});
+  const reelRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const loadDiscoverReels = useCallback(async (append = false) => {
     if (fetchingRef.current) return;
@@ -129,7 +130,9 @@ export default function GramSection() {
             const page = await searchVideosPaginated(query, order, token);
             pageTokensRef.current[`${query}::${order}`] = page.nextPageToken;
             if (page.videos.length > 0) return page.videos;
-          } catch {}
+          } catch {
+            return await searchVideos(query, order);
+          }
           return await searchVideos(query, order);
         })
       );
@@ -154,7 +157,7 @@ export default function GramSection() {
         });
       }
     } catch {
-      // keep existing reels
+      return;
     } finally {
       if (fetchTimerRef.current) {
         window.clearTimeout(fetchTimerRef.current);
@@ -175,7 +178,38 @@ export default function GramSection() {
         fetchTimerRef.current = null;
       }
     };
-  }, []);
+  }, [loadDiscoverReels]);
+
+  useEffect(() => {
+    if (discoverReels.length === 0 || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestId: string | null = null;
+        let bestRatio = 0;
+
+        for (const entry of entries) {
+          const id = entry.target.getAttribute('data-reel-id');
+          if (entry.isIntersecting && entry.intersectionRatio > bestRatio && id) {
+            bestRatio = entry.intersectionRatio;
+            bestId = id;
+          }
+        }
+
+        if (bestId && bestRatio >= 0.6) {
+          setActiveReelId(bestId);
+        }
+      },
+      { threshold: [0.4, 0.6, 0.8] }
+    );
+
+    for (const reel of discoverReels) {
+      const el = reelRefs.current[reel.id];
+      if (el) observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, [discoverReels]);
 
   const handleCategoryChange = (catId: GramCategoryId) => {
     if (catId === activeCategory && discoverReels.length > 0) return;
@@ -260,6 +294,10 @@ export default function GramSection() {
               return (
                 <article
                   key={reel.id}
+                  data-reel-id={reel.id}
+                  ref={(el) => {
+                    reelRefs.current[reel.id] = el;
+                  }}
                   className="overflow-hidden rounded-2xl border border-[#222222] bg-[#101010]"
                 >
                   <div className="flex items-center justify-between px-3 py-2">
