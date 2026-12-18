@@ -12,6 +12,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
+  Download,
   Edit3,
   Film,
   Image as ImageIcon,
@@ -20,6 +21,7 @@ import {
   Mail,
   Music,
   Phone,
+  RefreshCw,
   Save,
   User,
   UserPlus,
@@ -30,6 +32,15 @@ import { loadUserProfile, saveUserProfile, type GramUserProfile } from '@/data/g
 import { useGramFeed } from '@/hooks/useGramFeed';
 import { useStudioSongs } from '@/hooks/useStudioSongs';
 import { auth, db } from '@/lib/firebase';
+
+const REPO = 'ghantilalratneshbihari269-dot/grb-tube-app';
+const VERSION_JSON_URLS = [
+  `https://github.com/${REPO}/releases/latest/download/version.json`,
+  `https://github.com/${REPO}/releases/download/latest-apk/version.json`,
+];
+const DEFAULT_APK_URL = `https://github.com/${REPO}/releases/latest/download/GRB-Tube-latest.apk`;
+const RAW_BUILD = Number(import.meta.env.VITE_APP_BUILD_NUM || 0);
+const CURRENT_BUILD = Number.isFinite(RAW_BUILD) && RAW_BUILD > 0 ? RAW_BUILD : 0;
 
 declare global {
   interface Window {
@@ -46,6 +57,12 @@ export default function ProfileSection() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<GramUserProfile>(profile);
   const [saving, setSaving] = useState(false);
+
+  // ऐप अपडेट चेक स्टेट
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [latestBuild, setLatestBuild] = useState<number | null>(null);
+  const [apkUrl, setApkUrl] = useState<string>(DEFAULT_APK_URL);
+  const [updateMsg, setUpdateMsg] = useState<string>('');
 
   // लॉगिन मॉडल स्टेट
   const [authOpen, setAuthOpen] = useState(false);
@@ -78,6 +95,42 @@ export default function ProfileSection() {
     });
     return () => unsub();
   }, []);
+
+  const checkProfileUpdate = async () => {
+    if (updateChecking) return;
+    setUpdateChecking(true);
+    setUpdateMsg('जाँच हो रही है...');
+    let foundBuild = 0;
+    let foundUrl = DEFAULT_APK_URL;
+
+    for (const url of VERSION_JSON_URLS) {
+      if (foundBuild > 0) break;
+      try {
+        const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as { build?: number; apkUrl?: string };
+          if (typeof data?.build === 'number' && data.build > 0) {
+            foundBuild = data.build;
+            foundUrl = data.apkUrl || DEFAULT_APK_URL;
+          }
+        }
+      } catch {}
+    }
+
+    setUpdateChecking(false);
+    if (foundBuild > 0) {
+      setApkUrl(foundUrl);
+      if (foundBuild > CURRENT_BUILD) {
+        setLatestBuild(foundBuild);
+        setUpdateMsg(`नया अपडेट v${foundBuild} तैयार है!`);
+      } else {
+        setLatestBuild(null);
+        setUpdateMsg(`आपका ऐप लेटेस्ट है (v${CURRENT_BUILD || foundBuild})`);
+      }
+    } else {
+      setUpdateMsg('अभी GitHub से जवाब नहीं मिला');
+    }
+  };
 
   const userPosts = feed.posts.filter((post) => post.kind === 'user');
   const stats = [
@@ -274,6 +327,42 @@ export default function ProfileSection() {
         </div>
       </section>
 
+      {/* प्रोफ़ाइल के अंदर सीधा ऐप अपडेट बॉक्स */}
+      <section className="rounded-2xl border border-[#262626] bg-[#121212] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold text-white">
+              ऐप वर्जन: {CURRENT_BUILD > 0 ? `v${CURRENT_BUILD}` : 'लोकल'}
+            </p>
+            <p className="mt-0.5 text-[10px] text-zinc-400">
+              {updateMsg || 'नया APK चेक करने के लिए दाएँ बटन पर टैप करें।'}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void checkProfileUpdate()}
+              disabled={updateChecking}
+              className="flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-400/10 px-3 py-1.5 text-[10px] font-bold text-cyan-300 active:scale-95 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${updateChecking ? 'animate-spin' : ''}`} />
+              जाँचें
+            </button>
+            {latestBuild && (
+              <a
+                href={apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 px-3 py-1.5 text-[10px] font-black text-black active:scale-95"
+              >
+                <Download className="h-3 w-3" />
+                अपडेट
+              </a>
+            )}
+          </div>
+        </div>
+      </section>
+
       <section className="grid grid-cols-3 gap-2">
         {stats.map((stat) => (
           <div key={stat.label} className="rounded-2xl border border-[#262626] bg-[#141414] px-2 py-3.5 text-center">
@@ -413,123 +502,4 @@ export default function ProfileSection() {
         </div>
       )}
 
-      {/* लॉगिन / साइनअप मॉडल (Email, Phone OTP, और Guest) */}
-      {authOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3">
-          <div className="max-h-[90vh] w-full max-w-sm space-y-3 overflow-y-auto rounded-2xl border border-[#2a2a2a] bg-[#121212] p-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black text-white">GRB अकाउंट लॉगिन</h3>
-              <button
-                type="button"
-                onClick={() => setAuthOpen(false)}
-                className="rounded-full bg-[#222222] p-1 text-zinc-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#1b1b1b] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('email');
-                  setAuthError('');
-                }}
-                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
-                  authTab === 'email' ? 'bg-cyan-400 text-black' : 'text-zinc-300'
-                }`}
-              >
-                <Mail className="h-3.5 w-3.5" /> Email
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('phone');
-                  setAuthError('');
-                }}
-                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
-                  authTab === 'phone' ? 'bg-cyan-400 text-black' : 'text-zinc-300'
-                }`}
-              >
-                <Phone className="h-3.5 w-3.5" /> Phone
-              </button>
-            </div>
-
-            {authTab === 'email' ? (
-              <div className="space-y-2.5">
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="ईमेल पता"
-                  className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="पासवर्ड (कम से कम 6 अक्षर)"
-                  className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <button
-                  type="button"
-                  onClick={handleEmailAuth}
-                  disabled={authLoading}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 py-2.5 text-xs font-black text-black disabled:opacity-60"
-                >
-                  {isSignUp ? <UserPlus className="h-3.5 w-3.5" /> : <LogIn className="h-3.5 w-3.5" />}
-                  {authLoading ? 'कृपया रुकें...' : isSignUp ? 'नया अकाउंट बनाएँ' : 'लॉगिन करें'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsSignUp((v) => !v)}
-                  className="w-full text-center text-[11px] font-semibold text-cyan-300"
-                >
-                  {isSignUp ? 'पहले से अकाउंट है? लॉगिन करें' : 'नए यूज़र हैं? नया अकाउंट बनाएँ'}
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="मोबाइल नंबर (+919876543210)"
-                  className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                {confirmation && (
-                  <input
-                    type="text"
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value)}
-                    placeholder="OTP कोड डालें"
-                    className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={confirmation ? handleVerifyOtp : handleSendOtp}
-                  disabled={authLoading}
-                  className="w-full rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 py-2.5 text-xs font-black text-black disabled:opacity-60"
-                >
-                  {authLoading ? 'कृपया रुकें...' : confirmation ? 'OTP वेरिफ़ाई करें' : 'OTP भेजें'}
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleGuestLogin}
-              disabled={authLoading}
-              className="w-full rounded-xl border border-[#333] bg-[#1b1b1b] py-2 text-xs font-bold text-zinc-200 disabled:opacity-60"
-            >
-              बिना लॉगिन (Guest) से शुरू करें
-            </button>
-
-            {authError && <p className="text-center text-[11px] text-red-400">{authError}</p>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+      {/* लॉग
