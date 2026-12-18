@@ -58,13 +58,11 @@ export default function ProfileSection() {
   const [draft, setDraft] = useState<GramUserProfile>(profile);
   const [saving, setSaving] = useState(false);
 
-  // ऐप अपडेट चेक स्टेट
   const [updateChecking, setUpdateChecking] = useState(false);
   const [latestBuild, setLatestBuild] = useState<number | null>(null);
   const [apkUrl, setApkUrl] = useState<string>(DEFAULT_APK_URL);
   const [updateMsg, setUpdateMsg] = useState<string>('');
 
-  // लॉगिन मॉडल स्टेट
   const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'email' | 'phone'>('email');
   const [isSignUp, setIsSignUp] = useState(false);
@@ -76,7 +74,6 @@ export default function ProfileSection() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  // Firebase यूज़र और उसकी ऑनलाइन प्रोफ़ाइल लोड करना
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFbUser(user);
@@ -89,7 +86,7 @@ export default function ProfileSection() {
             saveUserProfile(data);
           }
         } catch {
-          // ऑफ़लाइन या नियम एरर पर लोकल प्रोफ़ाइल दिखेगी
+          // ignore
         }
       }
     });
@@ -114,7 +111,9 @@ export default function ProfileSection() {
             foundUrl = data.apkUrl || DEFAULT_APK_URL;
           }
         }
-      } catch {}
+      } catch {
+        // ignore
+      }
     }
 
     setUpdateChecking(false);
@@ -172,7 +171,7 @@ export default function ProfileSection() {
       try {
         await setDoc(doc(db, 'users', fbUser.uid), cleaned, { merge: true });
       } catch {
-        // लोकल में पहले ही सेव हो चुका है
+        // ignore
       }
     }
 
@@ -180,7 +179,6 @@ export default function ProfileSection() {
     setEditing(false);
   };
 
-  // Email / Password लॉगिन या साइनअप
   const handleEmailAuth = async () => {
     if (!email.trim() || !password.trim()) {
       setAuthError('ईमेल और पासवर्ड दोनों डालें।');
@@ -204,7 +202,6 @@ export default function ProfileSection() {
     }
   };
 
-  // Phone OTP भेजना
   const handleSendOtp = async () => {
     const formatted = phone.trim().startsWith('+') ? phone.trim() : `+91${phone.trim()}`;
     if (formatted.length < 12) {
@@ -228,7 +225,6 @@ export default function ProfileSection() {
     }
   };
 
-  // Phone OTP वेरिफ़ाई करना
   const handleVerifyOtp = async () => {
     if (!confirmation || !otp.trim()) {
       setAuthError('OTP कोड डालें।');
@@ -249,7 +245,6 @@ export default function ProfileSection() {
     }
   };
 
-  // Guest / Anonymous लॉगिन
   const handleGuestLogin = async () => {
     setAuthLoading(true);
     setAuthError('');
@@ -327,7 +322,6 @@ export default function ProfileSection() {
         </div>
       </section>
 
-      {/* प्रोफ़ाइल के अंदर सीधा ऐप अपडेट बॉक्स */}
       <section className="rounded-2xl border border-[#262626] bg-[#121212] p-3">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -416,7 +410,6 @@ export default function ProfileSection() {
         )}
       </section>
 
-      {/* प्रोफ़ाइल एडिट मॉडल (कीबोर्ड खुलने पर भी OK/सेव बटन हमेशा दिखेगा) */}
       {editing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3">
           <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#2a2a2a] bg-[#121212] p-4 shadow-2xl">
@@ -502,4 +495,122 @@ export default function ProfileSection() {
         </div>
       )}
 
-      {/* लॉग
+      {authOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3">
+          <div className="max-h-[90vh] w-full max-w-sm space-y-3 overflow-y-auto rounded-2xl border border-[#2a2a2a] bg-[#121212] p-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-white">GRB अकाउंट लॉगिन</h3>
+              <button
+                type="button"
+                onClick={() => setAuthOpen(false)}
+                className="rounded-full bg-[#222222] p-1 text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#1b1b1b] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('email');
+                  setAuthError('');
+                }}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
+                  authTab === 'email' ? 'bg-cyan-400 text-black' : 'text-zinc-300'
+                }`}
+              >
+                <Mail className="h-3.5 w-3.5" /> Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('phone');
+                  setAuthError('');
+                }}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-bold ${
+                  authTab === 'phone' ? 'bg-cyan-400 text-black' : 'text-zinc-300'
+                }`}
+              >
+                <Phone className="h-3.5 w-3.5" /> Phone
+              </button>
+            </div>
+
+            {authTab === 'email' ? (
+              <div className="space-y-2.5">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="ईमेल पता"
+                  className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="पासवर्ड (कम से कम 6 अक्षर)"
+                  className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                <button
+                  type="button"
+                  onClick={handleEmailAuth}
+                  disabled={authLoading}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 py-2.5 text-xs font-black text-black disabled:opacity-60"
+                >
+                  {isSignUp ? <UserPlus className="h-3.5 w-3.5" /> : <LogIn className="h-3.5 w-3.5" />}
+                  {authLoading ? 'कृपया रुकें...' : isSignUp ? 'नया अकाउंट बनाएँ' : 'लॉगिन करें'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSignUp((v) => !v)}
+                  className="w-full text-center text-[11px] font-semibold text-cyan-300"
+                >
+                  {isSignUp ? 'पहले से अकाउंट है? लॉगिन करें' : 'नए यूज़र हैं? नया अकाउंट बनाएँ'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="मोबाइल नंबर (+919876543210)"
+                  className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                {confirmation && (
+                  <input
+                    type="text"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    placeholder="OTP कोड डालें"
+                    className="w-full rounded-xl border border-[#2e2e2e] bg-[#1a1a1a] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={confirmation ? handleVerifyOtp : handleSendOtp}
+                  disabled={authLoading}
+                  className="w-full rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 py-2.5 text-xs font-black text-black disabled:opacity-60"
+                >
+                  {authLoading ? 'कृपया रुकें...' : confirmation ? 'OTP वेरिफ़ाई करें' : 'OTP भेजें'}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGuestLogin}
+              disabled={authLoading}
+              className="w-full rounded-xl border border-[#333] bg-[#1b1b1b] py-2 text-xs font-bold text-zinc-200 disabled:opacity-60"
+            >
+              बिना लॉगिन (Guest) से शुरू करें
+            </button>
+
+            {authError && <p className="text-center text-[11px] text-red-400">{authError}</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
