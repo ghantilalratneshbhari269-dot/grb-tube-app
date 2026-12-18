@@ -2,40 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Sparkles, X } from 'lucide-react';
 
 const REPO = 'ghantilalratneshbihari269-dot/grb-tube-app';
+const VERSION_JSON_URLS = [
+  `https://github.com/${REPO}/releases/latest/download/version.json`,
+  `https://github.com/${REPO}/releases/download/latest-apk/version.json`,
+];
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const LATEST_VERSION_JSON_URL = `https://github.com/${REPO}/releases/latest/download/version.json`;
-const ALL_RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=5`;
 const DEFAULT_APK_URL = `https://github.com/${REPO}/releases/latest/download/GRB-Tube-latest.apk`;
 
 const RAW_BUILD = Number(import.meta.env.VITE_APP_BUILD_NUM || 0);
 const CURRENT_BUILD = Number.isFinite(RAW_BUILD) && RAW_BUILD > 0 ? RAW_BUILD : 0;
-const CACHE_KEY = 'grb_update_check_cache_v6';
-
-interface CachedRelease {
-  build: number;
-  apkUrl: string;
-  checkedAt: number;
-}
-
-function readCache(): CachedRelease | null {
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CachedRelease;
-    if (typeof parsed?.build === 'number' && Number.isFinite(parsed.build)) {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(data: CachedRelease) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
-  } catch {}
-}
 
 function extractBuildNumber(text: string): number {
   if (!text) return 0;
@@ -46,28 +21,6 @@ function extractBuildNumber(text: string): number {
   const anyVMatch = text.match(/\bv(\d+)\b/i);
   if (anyVMatch) return Number(anyVMatch[1]);
   return 0;
-}
-
-function parseReleasePayload(data: {
-  name?: string;
-  body?: string;
-  tag_name?: string;
-  assets?: Array<{ name?: string; browser_download_url?: string }>;
-}) {
-  const fromTag = extractBuildNumber(String(data?.tag_name || '').trim());
-  const fromName = extractBuildNumber(String(data?.name || ''));
-  const fromBody = extractBuildNumber(String(data?.body || ''));
-  const buildNum = fromTag || fromName || fromBody;
-
-  const apkAsset = data?.assets?.find((a) =>
-    String(a?.name || '').toLowerCase().endsWith('.apk')
-  );
-  const url =
-    apkAsset?.browser_download_url && !apkAsset.browser_download_url.includes('/latest-apk/')
-      ? apkAsset.browser_download_url
-      : DEFAULT_APK_URL;
-
-  return { buildNum, url };
 }
 
 export default function UpdateBanner() {
@@ -81,91 +34,58 @@ export default function UpdateBanner() {
 
   const showTempNote = useCallback((msg: string) => {
     setStatusNote(msg);
-    if (noteTimerRef.current) {
-      window.clearTimeout(noteTimerRef.current);
-    }
-    noteTimerRef.current = window.setTimeout(() => {
-      setStatusNote('');
-    }, 3500);
+    if (noteTimerRef.current) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => setStatusNote(''), 4000);
   }, []);
 
   const checkUpdate = useCallback(
     async (manual = false) => {
       if (checkingRef.current) return;
-
-      const cached = readCache();
-      if (!manual && cached && Date.now() - cached.checkedAt < 120_000) {
-        if (cached.build > CURRENT_BUILD) {
-          setLatestBuild(cached.build);
-          setApkUrl(cached.apkUrl || DEFAULT_APK_URL);
-        }
-        return;
-      }
-
       checkingRef.current = true;
       setChecking(true);
-      if (manual) setStatusNote('जाँच हो रही है...');
+      if (manual) setStatusNote('नया अपडेट जाँचा जा रहा है...');
 
       let remoteBuild = 0;
       let foundUrl = DEFAULT_APK_URL;
-      let rateLimited = false;
 
-      // 1. पहले GitHub Releases Latest API (WebView में CORS ब्लॉक नहीं होता)
-      try {
-        const res = await fetch(`${LATEST_RELEASE_API}?t=${Date.now()}`, {
-          headers: { Accept: 'application/vnd.github+json' },
-          cache: 'no-store',
-        });
-        if (res.status === 403 || res.status === 429) {
-          rateLimited = true;
-        } else if (res.ok) {
-          const data = await res.json();
-          const parsed = parseReleasePayload(data);
-          if (parsed.buildNum > 0) {
-            remoteBuild = parsed.buildNum;
-            foundUrl = parsed.url;
-          }
-        }
-      } catch {}
-
-      // 2. बैकअप: सभी हाल के Releases की लिस्ट (अगर 'latest' न मिले)
-      if (remoteBuild === 0 && !rateLimited) {
+      // 1. सबसे पहले सीधे version.json (कोई API लिमिट नहीं)
+      for (const url of VERSION_JSON_URLS) {
+        if (remoteBuild > 0) break;
         try {
-          const res = await fetch(`${ALL_RELEASES_API}&t=${Date.now()}`, {
-            headers: { Accept: 'application/vnd.github+json' },
-            cache: 'no-store',
-          });
-          if (res.status === 403 || res.status === 429) {
-            rateLimited = true;
-          } else if (res.ok) {
-            const list = await res.json();
-            if (Array.isArray(list)) {
-              for (const item of list) {
-                const parsed = parseReleasePayload(item);
-                if (parsed.buildNum > remoteBuild) {
-                  remoteBuild = parsed.buildNum;
-                  foundUrl = parsed.url;
-                }
-              }
+          const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = (await res.json()) as { build?: number; apkUrl?: string };
+            if (typeof data?.build === 'number' && Number.isFinite(data.build) && data.build > 0) {
+              remoteBuild = data.build;
+              foundUrl = data.apkUrl || DEFAULT_APK_URL;
             }
           }
         } catch {}
       }
 
-      // 3. आखिरी बैकअप: version.json डायरेक्ट (अगर API रेट-लिमिट पर हो)
+      // 2. बैकअप: GitHub Releases Latest API
       if (remoteBuild === 0) {
         try {
-          const res = await fetch(`${LATEST_VERSION_JSON_URL}?t=${Date.now()}`, {
+          const res = await fetch(`${LATEST_RELEASE_API}?t=${Date.now()}`, {
+            headers: { Accept: 'application/vnd.github+json' },
             cache: 'no-store',
           });
           if (res.ok) {
-            const data = (await res.json()) as { build?: number; apkUrl?: string };
-            if (typeof data?.build === 'number' && Number.isFinite(data.build) && data.build > 0) {
-              remoteBuild = data.build;
-              foundUrl =
-                data.apkUrl && !data.apkUrl.includes('/latest-apk/')
-                  ? data.apkUrl
-                  : DEFAULT_APK_URL;
+            const data = (await res.json()) as {
+              tag_name?: string;
+              name?: string;
+              body?: string;
+              assets?: Array<{ name?: string; browser_download_url?: string }>;
+            };
+            remoteBuild =
+              extractBuildNumber(String(data?.tag_name || '')) ||
+              extractBuildNumber(String(data?.name || '')) ||
+              extractBuildNumber(String(data?.body || ''));
+            const apkAsset = data?.assets?.find((a) =>
+              String(a?.name || '').toLowerCase().endsWith('.apk')
+            );
+            if (apkAsset?.browser_download_url) {
+              foundUrl = apkAsset.browser_download_url;
             }
           }
         } catch {}
@@ -175,7 +95,6 @@ export default function UpdateBanner() {
       setChecking(false);
 
       if (remoteBuild > 0) {
-        writeCache({ build: remoteBuild, apkUrl: foundUrl, checkedAt: Date.now() });
         setApkUrl(foundUrl);
       }
 
@@ -184,10 +103,8 @@ export default function UpdateBanner() {
         setDismissed(false);
         setStatusNote('');
       } else if (manual) {
-        if (rateLimited) {
-          showTempNote('GitHub व्यस्त है — 2 मिनट बाद जाँचें');
-        } else if (remoteBuild === 0) {
-          showTempNote('अभी कोई नया रिलीज नहीं मिला');
+        if (remoteBuild === 0) {
+          showTempNote('अभी GitHub से जवाब नहीं मिला');
         } else {
           showTempNote(`आपका ऐप ताज़ा है (v${CURRENT_BUILD || remoteBuild})`);
         }
@@ -198,9 +115,7 @@ export default function UpdateBanner() {
 
   useEffect(() => {
     void checkUpdate(false);
-    const timer = window.setInterval(() => {
-      void checkUpdate(false);
-    }, 300_000);
+    const timer = window.setInterval(() => void checkUpdate(false), 180_000);
     return () => {
       window.clearInterval(timer);
       if (noteTimerRef.current) window.clearTimeout(noteTimerRef.current);
