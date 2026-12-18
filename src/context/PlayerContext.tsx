@@ -291,6 +291,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       const current = currentItemRef.current;
       if (current) setSafeMediaMetadata(current);
       setSafePlaybackState('playing');
+      updateSafePosition(audio.duration, audio.currentTime);
     };
 
     const onPause = () => {
@@ -303,6 +304,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       setStatus('ready');
       setIsPlaying(false);
       setSafePlaybackState('paused');
+      updateSafePosition(audio.duration, audio.currentTime);
     };
 
     const onEnded = () => {
@@ -331,6 +333,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       }
     };
 
+    const onLoadedMetadata = () => {
+      if (!usingNativeAudioRef.current || !streamReadyRef.current) return;
+      updateSafePosition(audio.duration, audio.currentTime);
+    };
+
     const onVisibilityChange = () => {
       if (document.hidden && currentItemRef.current && !userPausedRef.current) {
         startBackgroundAudioNow();
@@ -343,7 +350,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       }
     };
 
-    // नोटिफिकेशन या बैकग्राउंड से ऐप वापस आते ही ऑटोमैटिक वीडियो मोड पर लौटने का सिग्नल
     const onAppForeground = () => {
       if (currentItemRef.current && !userPausedRef.current) {
         window.dispatchEvent(new Event('grb-switch-to-video'));
@@ -359,6 +365,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     audio.addEventListener('pause', onPause);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('grb-force-audio', onForceAudio);
     window.addEventListener('grb-power-lock', onForceAudio);
@@ -374,6 +381,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('grb-force-audio', onForceAudio);
       window.removeEventListener('grb-power-lock', onForceAudio);
@@ -523,7 +531,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       autoAdvanceLockRef.current = null;
       const requestId = ++requestIdRef.current;
 
-      // तुम्हारी होम फ़ीड की ही लिस्ट सीधे क्यू में रखी जाती है
       const base = queue.length > 0 ? queue : queueRef.current;
       const withItem = base.some((entry) => entry.id === item.id) ? base : [item, ...base];
       queueRef.current = withItem;
@@ -585,6 +592,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
           setStatus('ready');
           setIsPlaying(true);
           setSafePlaybackState('playing');
+          updateSafePosition(audioRef.current.duration, audioRef.current.currentTime);
           if (upNextRef.current[0]) {
             void prefetchNextAudio(upNextRef.current[0]);
           }
@@ -636,6 +644,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     }
     if (usingNativeAudioRef.current && streamReadyRef.current && audioRef.current) {
       audioRef.current.currentTime = 0;
+      updateSafePosition(audioRef.current.duration, 0);
       if (!window.__GRB_VIDEO_MODE__) audioRef.current.play().catch(() => {});
       return;
     }
@@ -643,6 +652,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     if (player && !window.__GRB_VIDEO_MODE__) {
       try {
         player.seekTo(0, true);
+        updateSafePosition(player.getDuration(), 0);
         player.playVideo();
       } catch {}
     }
@@ -666,6 +676,11 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         const current = currentItemRef.current;
         if (current) setSafeMediaMetadata(current);
         setSafePlaybackState('playing');
+        try {
+          if (playerRef.current) {
+            updateSafePosition(playerRef.current.getDuration(), playerRef.current.getCurrentTime());
+          }
+        } catch {}
       } else if (state === 2) {
         if (document.hidden && !userPausedRef.current) {
           try {
@@ -743,21 +758,43 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const seekBy = useCallback((seconds: number) => {
     if (usingNativeAudioRef.current && streamReadyRef.current && audioRef.current) {
       const nextTime = Math.max(0, audioRef.current.currentTime + seconds);
-      audioRef.current.currentTime = Number.isFinite(audioRef.current.duration)
+      const clamped = Number.isFinite(audioRef.current.duration)
         ? Math.min(audioRef.current.duration, nextTime)
         : nextTime;
+      audioRef.current.currentTime = clamped;
+      updateSafePosition(audioRef.current.duration, clamped);
       return;
     }
     const player = playerRef.current;
     if (!player) return;
     try {
       const now = player.getCurrentTime();
-      player.seekTo(Math.max(0, now + seconds), true);
+      const target = Math.max(0, now + seconds);
+      player.seekTo(target, true);
+      updateSafePosition(player.getDuration(), target);
+    } catch {}
+  }, []);
+
+  const seekTo = useCallback((targetSeconds: number) => {
+    if (!Number.isFinite(targetSeconds) || targetSeconds < 0) return;
+    if (usingNativeAudioRef.current && streamReadyRef.current && audioRef.current) {
+      const clamped = Number.isFinite(audioRef.current.duration)
+        ? Math.min(audioRef.current.duration, targetSeconds)
+        : targetSeconds;
+      audioRef.current.currentTime = clamped;
+      updateSafePosition(audioRef.current.duration, clamped);
+      return;
+    }
+    const player = playerRef.current;
+    if (!player) return;
+    try {
+      player.seekTo(targetSeconds, true);
+      updateSafePosition(player.getDuration(), targetSeconds);
     } catch {}
   }, []);
 
   useEffect(() => {
-    const handlers: [MediaSessionAction, () => void][] = [
+    const handlers: [MediaSessionAction, (details?: MediaSessionActionDetails) => void][] = [
       [
         'play',
         () => {
@@ -786,6 +823,14 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       ['nexttrack', playNext],
       ['seekbackward', () => seekBy(-SEEK_SECONDS)],
       ['seekforward', () => seekBy(SEEK_SECONDS)],
+      [
+        'seekto',
+        (details?: MediaSessionActionDetails) => {
+          if (typeof details?.seekTime === 'number') {
+            seekTo(details.seekTime);
+          }
+        },
+      ],
     ];
 
     for (const [action, handler] of handlers) {
@@ -795,7 +840,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         }
       } catch {}
       try {
-        MediaSession.setActionHandler({ action }, handler).catch(() => {});
+        MediaSession.setActionHandler({ action }, (details) => {
+          handler(details as MediaSessionActionDetails | undefined);
+        }).catch(() => {});
       } catch {}
     }
 
@@ -811,7 +858,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         } catch {}
       }
     };
-  }, [playNext, playPrevious, seekBy, startBackgroundAudioNow, stopHiddenYtPlayer]);
+  }, [playNext, playPrevious, seekBy, seekTo, startBackgroundAudioNow, stopHiddenYtPlayer]);
 
   const close = useCallback(() => {
     userPausedRef.current = true;
