@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bookmark, Heart, MessageCircle, MoreHorizontal, Send, UserCheck, UserPlus } from 'lucide-react';
+import { Bookmark, Heart, MessageCircle, MoreHorizontal, Send, User, UserCheck, UserPlus } from 'lucide-react';
 import CommentModal from '@/components/gram/CommentModal';
 import HeartBurst from '@/components/gram/HeartBurst';
 import type { GramPost } from '@/data/gram';
@@ -19,6 +19,9 @@ export default function PostCard({ post, feed }: PostCardProps) {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [shared, setShared] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [mediaFailed, setMediaFailed] = useState(false);
+
   const liked = feed.isLiked(post.id);
   const likeCount = feed.likeCountFor(post);
   const commentList = feed.commentsFor(post.id);
@@ -36,18 +39,31 @@ export default function PostCard({ post, feed }: PostCardProps) {
       if (navigator.share) await navigator.share({ title: 'GRB Gram', text });
       else await navigator.clipboard.writeText(text);
     } catch {
-      // User dismissed the share sheet.
+      return;
     }
     setShared(true);
     window.setTimeout(() => setShared(false), 1800);
   };
+
+  const safePoster = post.poster && !post.poster.startsWith('blob:') ? post.poster : undefined;
 
   return (
     <article className="bg-[#0d0d0d]">
       <header className="flex items-center justify-between px-3 py-2.5">
         <div className="flex items-center gap-2.5">
           <div className="rounded-full bg-gradient-to-tr from-amber-400 via-pink-500 to-cyan-400 p-[2px]">
-            <img src={post.avatar} alt="" className="h-8 w-8 rounded-full border-2 border-[#0d0d0d] object-cover" />
+            {post.avatar && !avatarFailed ? (
+              <img
+                src={post.avatar}
+                alt=""
+                onError={() => setAvatarFailed(true)}
+                className="h-8 w-8 rounded-full border-2 border-[#0d0d0d] object-cover"
+              />
+            ) : (
+              <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#0d0d0d] bg-zinc-800 text-zinc-300">
+                <User className="h-4 w-4" />
+              </div>
+            )}
           </div>
           <div>
             <p className="text-xs font-bold text-white">{post.author}</p>
@@ -94,23 +110,38 @@ export default function PostCard({ post, feed }: PostCardProps) {
         {post.mediaKind === 'video' && (
           <video
             src={post.mediaUrl}
-            poster={post.poster ?? undefined}
+            poster={safePoster}
             controls
             playsInline
             preload="metadata"
             onDoubleClick={likePost}
-            className="h-full w-full object-cover"
+            className="h-full w-full bg-black object-contain"
           />
         )}
         {post.mediaKind === 'image' && (
           <button type="button" onClick={likePost} className="block h-full w-full">
-            <img src={post.mediaUrl} alt="" className="h-full w-full object-cover" />
+            {!mediaFailed ? (
+              <img
+                src={post.mediaUrl}
+                alt=""
+                onError={() => setMediaFailed(true)}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-xs text-zinc-500">
+                इमेज लोड नहीं हुई
+              </div>
+            )}
           </button>
         )}
         {post.mediaKind === 'audio' && (
           <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-[#1f1a0c] via-[#111] to-[#0a1a1f]">
-            {post.poster && <img src={post.poster} alt="" className="absolute inset-0 h-full w-full object-cover opacity-25" />}
-            <span className="relative rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-bold text-amber-300">ऑडियो प्रीव्यू</span>
+            {safePoster && (
+              <img src={safePoster} alt="" className="absolute inset-0 h-full w-full object-cover opacity-25" />
+            )}
+            <span className="relative rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+              ऑडियो प्रीव्यू
+            </span>
             <audio src={post.mediaUrl} controls preload="metadata" className="relative w-[85%]" />
           </div>
         )}
@@ -194,3 +225,4 @@ export default function PostCard({ post, feed }: PostCardProps) {
     </article>
   );
 }
+
