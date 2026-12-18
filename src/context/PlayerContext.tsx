@@ -63,9 +63,9 @@ function setSafePlaybackState(state: MediaSessionPlaybackState) {
 
 function updateSafePosition(duration: number, position: number) {
   if (!Number.isFinite(duration) || duration <= 1 || !Number.isFinite(position) || position < 0) return;
-  const safePos = Math.min(position, duration);
+  const safePos = Math.min(Math.max(0, position), duration);
   try {
-    if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession) {
+    if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
       navigator.mediaSession.setPositionState({
         duration,
         playbackRate: 1,
@@ -756,6 +756,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, [isPlaying]);
 
   const seekBy = useCallback((seconds: number) => {
+    if (window.__GRB_VIDEO_MODE__) {
+      window.dispatchEvent(new CustomEvent('grb-video-seek-by', { detail: { seconds } }));
+      return;
+    }
     if (usingNativeAudioRef.current && streamReadyRef.current && audioRef.current) {
       const nextTime = Math.max(0, audioRef.current.currentTime + seconds);
       const clamped = Number.isFinite(audioRef.current.duration)
@@ -777,6 +781,10 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   const seekTo = useCallback((targetSeconds: number) => {
     if (!Number.isFinite(targetSeconds) || targetSeconds < 0) return;
+    if (window.__GRB_VIDEO_MODE__) {
+      window.dispatchEvent(new CustomEvent('grb-video-seek-to', { detail: { time: targetSeconds } }));
+      return;
+    }
     if (usingNativeAudioRef.current && streamReadyRef.current && audioRef.current) {
       const clamped = Number.isFinite(audioRef.current.duration)
         ? Math.min(audioRef.current.duration, targetSeconds)
@@ -794,6 +802,18 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   }, []);
 
   useEffect(() => {
+    const extractSeekTime = (details?: MediaSessionActionDetails): number | null => {
+      if (!details) return null;
+      const anyDetails = details as unknown as { seekTime?: number; position?: number };
+      if (typeof anyDetails.seekTime === 'number' && Number.isFinite(anyDetails.seekTime)) {
+        return anyDetails.seekTime;
+      }
+      if (typeof anyDetails.position === 'number' && Number.isFinite(anyDetails.position)) {
+        return anyDetails.position;
+      }
+      return null;
+    };
+
     const handlers: [MediaSessionAction, (details?: MediaSessionActionDetails) => void][] = [
       [
         'play',
@@ -826,8 +846,9 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       [
         'seekto',
         (details?: MediaSessionActionDetails) => {
-          if (typeof details?.seekTime === 'number') {
-            seekTo(details.seekTime);
+          const target = extractSeekTime(details);
+          if (target !== null) {
+            seekTo(target);
           }
         },
       ],
@@ -926,3 +947,4 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }
+
