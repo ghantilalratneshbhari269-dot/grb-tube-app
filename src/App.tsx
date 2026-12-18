@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import AppHeader from '@/components/AppHeader';
 import SearchBar from '@/components/SearchBar';
-import SectionTabs from '@/components/SectionTabs';
 import SortFilterBar from '@/components/SortFilterBar';
 import BottomNav from '@/components/BottomNav';
 import UpdateBanner from '@/components/UpdateBanner';
@@ -34,11 +33,12 @@ function AppShell() {
   };
 
   const isShorts = section === 'shorts';
+  const isTube = section === 'tube';
 
   return (
     <div className="relative mx-auto flex h-dvh max-w-md select-none flex-col overflow-hidden border-x border-[#1a1a1a] bg-[#080808]">
       <UpdateBanner />
-      {!isShorts && (
+      {isTube && (
         <>
           <AppHeader
             title={SECTIONS[section].title}
@@ -47,7 +47,6 @@ function AppShell() {
           />
           {searchOpen && <SearchBar onSubmit={handleSearch} />}
           {searchOpen && <SortFilterBar value={sort} onChange={setSort} />}
-          <SectionTabs active={section} onChange={setSection} />
         </>
       )}
 
@@ -65,7 +64,7 @@ function AppShell() {
         {section === 'profile' && <ProfileSection />}
       </main>
 
-      {/* Floating GRB AI Button (v87 बैज से ऊपर) */}
+      {/* Floating GRB AI Button */}
       {!aiOpen && (
         <button
           onClick={() => setAiOpen(true)}
