@@ -15,6 +15,17 @@ const MAX_SEEN_IDS = 600;
 const INSTANT_TOP_COUNT = 3;
 
 const CATEGORY_POOLS = {
+  all: [
+    'Trending India videos 2026',
+    'Cricket highlights India 2026',
+    'Hindi comedy video latest 2026',
+    'Indian vlog travel food 2026',
+    'Bhojpuri New Song 2026',
+    'Bollywood New Songs 2026',
+    'New Hindi movie trailer 2026',
+    'Tech review India 2026',
+    'Viral shorts India 2026',
+  ],
   bhojpuri: [
     'Bhojpuri New Song 2026',
     'Pawan Singh New Song 2026',
@@ -90,41 +101,34 @@ const CATEGORY_POOLS = {
 function buildPoolForQuery(query: string): string[] {
   const q = query.toLowerCase();
 
-  // 1. रोमांटिक / लव
+  if (/(trending india|cricket highlights|comedy vlog|viral comedy|sports tech|entertainment news|gaming india)/.test(q)) {
+    return [...CATEGORY_POOLS.all, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.bhojpuri];
+  }
   if (/(romantic|love|pyar|ishq|रोमांटिक|लव|प्यार)/.test(q)) {
     return [...CATEGORY_POOLS.romantic, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.bhojpuri];
   }
-  // 2. DJ / पार्टी / रीमिक्स
   if (/(dj|remix|party|dance|रीमिक्स|पार्टी|डांस)/.test(q)) {
     return [...CATEGORY_POOLS.dj, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.bhojpuri, ...CATEGORY_POOLS.hindi];
   }
-  // 3. सैड / दर्द / बेवफ़ा
   if (/(sad|bewafa|dard|breakup|emotional|सैड|दर्द|बेवफा)/.test(q)) {
     return [...CATEGORY_POOLS.sad, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.bhojpuri, ...CATEGORY_POOLS.punjabi];
   }
-  // 4. पंजाबी
   if (/(punjabi|पंजाबी|diljit|karan aujla|moose wala|ap dhillon)/.test(q)) {
     return [...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.dj, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.bhojpuri];
   }
-  // 5. हिंदी / बॉलीवुड
   if (/(hindi|bollywood|हिंदी|बॉलीवुड|arijit|jubin|neha kakkar|t-series latest hindi|90s)/.test(q)) {
     return [...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.romantic, ...CATEGORY_POOLS.dj, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.bhojpuri];
   }
-  // 6. भोजपुरी (या डिफ़ॉल्ट)
   if (/(bhojpuri|भोजपुरी|pawan|khesari|shilpi|neelkamal|kallu|pramod|ritesh|samar|ankush|gunjan|tuntun)/.test(q)) {
     return [...CATEGORY_POOLS.bhojpuri, ...CATEGORY_POOLS.hindi, ...CATEGORY_POOLS.punjabi, ...CATEGORY_POOLS.romantic, ...CATEGORY_POOLS.dj];
   }
 
-  // 7. कस्टम सर्च: पहले उसी सर्च से जुड़े वेरिएशन, फिर मिक्स
   const clean = query.trim();
   return [
-    `${clean} new song 2026`,
-    `${clean} best hits`,
-    `${clean} remix`,
-    `${clean} top songs`,
-    ...CATEGORY_POOLS.hindi,
-    ...CATEGORY_POOLS.bhojpuri,
-    ...CATEGORY_POOLS.punjabi,
+    `${clean} latest 2026`,
+    `${clean} trending`,
+    `${clean} video`,
+    ...CATEGORY_POOLS.all,
   ];
 }
 
@@ -308,7 +312,7 @@ export function useVideoFeed(query: string, sort: SearchSort = 'relevance') {
   const appendRelatedFor = useCallback(async (playedItem: FeedItem) => {
     saveSeenIds([playedItem.id]);
     const cleanTitle = playedItem.title.split('|')[0].replace(/[#].*$/, '').trim();
-    const relatedQuery = `${playedItem.channel} ${cleanTitle} new song 2026`.trim();
+    const relatedQuery = `${playedItem.channel} ${cleanTitle}`.trim();
     try {
       const related = await searchVideos(relatedQuery, 'relevance');
       if (related.length === 0) return;
