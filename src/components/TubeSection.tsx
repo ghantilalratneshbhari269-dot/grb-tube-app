@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
-import { Loader2, RefreshCw, RotateCw, Tv, Music, X, Play } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCw, Tv, Music, X, ChevronDown } from 'lucide-react';
 import VideoCard from '@/components/VideoCard';
 import {
   FEED_CATEGORIES,
@@ -37,7 +37,7 @@ export default function TubeSection({
   sort,
   onSelectQuery,
 }: TubeSectionProps) {
-  const { items, source, retry, hasMore, loadingMore, loadMore, appendRelatedFor } = useVideoFeed(query, sort);
+  const { items, source, retry, hasMore, loadingMore, loadMore } = useVideoFeed(query, sort);
   const player = usePlayer();
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -50,7 +50,8 @@ export default function TubeSection({
   const [pullDistance, setPullDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [inlineAudioOnly, setInlineAudioOnly] = useState(false);
-  const [allTabActive, setAllTabActive] = useState(false);
+  const [allTabActive, setAllTabActive] = useState(query === DEFAULT_FEED_QUERY);
+  const [watchOpen, setWatchOpen] = useState(false);
   const inlineAudioRef = useRef(inlineAudioOnly);
   const playNextRef = useRef(player.playNext);
   const trackIdRef = useRef(player.track?.id ?? null);
@@ -73,9 +74,11 @@ export default function TubeSection({
 
     if (!newId) {
       window.__GRB_VIDEO_MODE__ = false;
+      setWatchOpen(false);
       return;
     }
 
+    setWatchOpen(true);
     if (document.hidden || inlineAudioRef.current) {
       setInlineAudioOnly(true);
       window.__GRB_VIDEO_MODE__ = false;
@@ -226,7 +229,7 @@ export default function TubeSection({
     };
   }, []);
 
-  const isBhojpuriMix = query === DEFAULT_FEED_QUERY || BHOJPURI_FRESH_MIXES.includes(query);
+  const isBhojpuriMix = BHOJPURI_FRESH_MIXES.includes(query);
   const isHindiMix = HINDI_FRESH_MIXES.includes(query);
   const isMixFeed = isBhojpuriMix || isHindiMix || allTabActive;
 
@@ -254,8 +257,7 @@ export default function TubeSection({
     if (allTabActive) {
       onSelectQuery(pickAllMixQuery(query));
     } else if (isMixFeed) {
-      const nextQuery = pickNextFreshQuery(query);
-      onSelectQuery(nextQuery);
+      onSelectQuery(pickNextFreshQuery(query));
     } else if (isHindiQuery(query)) {
       onSelectQuery(pickNextFreshQuery('Bollywood New Songs 2026'));
     } else {
@@ -303,9 +305,9 @@ export default function TubeSection({
 
   const handlePlaySong = (picked: (typeof items)[number]) => {
     setInlineAudioOnly(false);
+    setWatchOpen(true);
     window.__GRB_VIDEO_MODE__ = true;
     player.play(picked, [picked]);
-    void appendRelatedFor(picked);
   };
 
   return (
@@ -336,8 +338,8 @@ export default function TubeSection({
       )}
 
       {player.track && (
-        <div className="sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl">
-          <div className="relative aspect-video w-full bg-black">
+        <div className={watchOpen ? 'fixed inset-0 z-50 flex flex-col bg-[#080808]' : 'sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl'}>
+          <div className="relative aspect-video w-full shrink-0 bg-black">
             {!inlineAudioOnly ? (
               <iframe
                 ref={iframeRef}
@@ -376,9 +378,9 @@ export default function TubeSection({
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 bg-[#0d0d0d] px-2.5 py-1.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0d0d0d] px-3 py-2">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[11px] font-bold text-white">{player.track.title}</p>
+              <p className="truncate text-xs font-bold text-white">{player.track.title}</p>
               <p className="truncate text-[10px] text-zinc-400">{player.track.channel}</p>
             </div>
 
@@ -410,31 +412,42 @@ export default function TubeSection({
               >
                 <Music className="h-3 w-3" /> ऑडियो
               </button>
+              {watchOpen && (
+                <button
+                  type="button"
+                  onClick={() => setWatchOpen(false)}
+                  aria-label="Minimize player"
+                  className="rounded-full bg-[#1c1c1c] p-1.5 text-zinc-300 hover:text-white"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={player.close}
                 aria-label="Close video"
                 className="rounded-full bg-[#1c1c1c] p-1.5 text-zinc-300 hover:text-white"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          {player.upNext.length > 0 && (
-            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto border-t border-[#1e1e1e] bg-[#0a0a0a] px-2.5 py-2">
-              <span className="shrink-0 text-[10px] font-bold text-cyan-300">अगले:</span>
-              {player.upNext.slice(0, 10).map((nextItem) => (
-                <button
-                  key={nextItem.id}
-                  type="button"
-                  onClick={() => handlePlaySong(nextItem)}
-                  className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#2a2a2a] bg-[#161616] px-2 py-1 text-[10px] text-zinc-200 transition hover:border-cyan-400/50 active:scale-95"
-                >
-                  <Play className="h-2.5 w-2.5 text-cyan-400" />
-                  <span className="max-w-[140px] truncate">{nextItem.title}</span>
-                </button>
-              ))}
+          {watchOpen && (
+            <div className="flex-1 overflow-y-auto px-2.5 pb-20 pt-2">
+              <div className="mb-2 flex items-center justify-between px-1">
+                <span className="text-xs font-bold text-cyan-300">इसी तरह के अगले वीडियो / गाने</span>
+                {player.queueLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />}
+              </div>
+
+              <div className="space-y-3">
+                {player.upNext.map((nextItem) => (
+                  <VideoCard key={nextItem.id} item={nextItem} onPlay={handlePlaySong} />
+                ))}
+                {!player.queueLoading && player.upNext.length === 0 && (
+                  <p className="py-6 text-center text-xs text-zinc-500">मिलते-जुलते वीडियो लोड हो रहे हैं...</p>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -455,7 +468,7 @@ export default function TubeSection({
           const isAllButton = category.label === 'सभी भोजपुरी' || category.label === 'सभी';
           const displayLabel = isAllButton ? 'सभी' : category.label;
           const isActive = isAllButton
-            ? allTabActive || isBhojpuriMix
+            ? allTabActive
             : !allTabActive &&
               (category.label === 'हिंदी हिट्स'
                 ? isHindiMix && query !== 'Bollywood Romantic Songs 2026' && query !== 'Hindi DJ Remix Party Songs 2026'
