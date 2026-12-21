@@ -20,6 +20,7 @@ interface TubeSectionProps {
 }
 
 const PULL_THRESHOLD = 72;
+const SWIPE_DOWN_MINIMIZE_PX = 55;
 const ALL_MIX_QUERIES = [
   'Trending India videos 2026',
   'New Bhojpuri Hindi songs 2026',
@@ -43,6 +44,7 @@ export default function TubeSection({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
   const videoEndedLockRef = useRef<string | null>(null);
   const lastTimeRef = useRef<number>(0);
   const lastDurRef = useRef<number>(0);
@@ -64,6 +66,19 @@ export default function TubeSection({
   useEffect(() => {
     playNextRef.current = player.playNext;
   }, [player.playNext]);
+
+  // बैक बटन दबाने पर पूरा ऐप बंद होने से पहले बड़ा प्लेयर छोटा (मिनी-प्लेयर) हो जाएगा
+  useEffect(() => {
+    if (!watchOpen) return;
+    window.history.pushState({ grbWatch: true }, '');
+    const onPopState = () => {
+      setWatchOpen(false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [watchOpen]);
 
   useEffect(() => {
     const newId = player.track?.id ?? null;
@@ -303,6 +318,19 @@ export default function TubeSection({
     setPullDistance(0);
   };
 
+  const handleHeaderSwipeStart = (event: TouchEvent<HTMLDivElement>) => {
+    swipeStartYRef.current = event.touches[0]?.clientY ?? null;
+  };
+
+  const handleHeaderSwipeEnd = (event: TouchEvent<HTMLDivElement>) => {
+    if (swipeStartYRef.current === null) return;
+    const endY = event.changedTouches[0]?.clientY ?? swipeStartYRef.current;
+    if (endY - swipeStartYRef.current >= SWIPE_DOWN_MINIMIZE_PX) {
+      setWatchOpen(false);
+    }
+    swipeStartYRef.current = null;
+  };
+
   const handlePlaySong = (picked: (typeof items)[number]) => {
     setInlineAudioOnly(false);
     setWatchOpen(true);
@@ -378,13 +406,25 @@ export default function TubeSection({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0d0d0d] px-3 py-2">
+          <div
+            onTouchStart={watchOpen ? handleHeaderSwipeStart : undefined}
+            onTouchEnd={watchOpen ? handleHeaderSwipeEnd : undefined}
+            onClick={() => {
+              if (!watchOpen) setWatchOpen(true);
+            }}
+            className={`flex shrink-0 items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0d0d0d] px-3 py-2 ${
+              !watchOpen ? 'cursor-pointer' : ''
+            }`}
+          >
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold text-white">{player.track.title}</p>
-              <p className="truncate text-[10px] text-zinc-400">{player.track.channel}</p>
+              <p className="truncate text-[10px] text-zinc-400">
+                {player.track.channel}
+                {!watchOpen && ' • बड़ा करने के लिए टैप करें'}
+              </p>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={() => {
