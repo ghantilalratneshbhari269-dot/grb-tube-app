@@ -4,8 +4,8 @@ import { createPlayer, type YTPlayer } from '@/lib/ytPlayer';
 import { fetchStreamLinks, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
 
-const RELATED_THRESHOLD = 3;
-const RELATED_FETCH_LIMIT = 8;
+const RELATED_THRESHOLD = 4;
+const RELATED_FETCH_LIMIT = 10;
 const SEEK_SECONDS = 10;
 const MAX_CACHE_ITEMS = 40;
 const SILENT_UNLOCK_WAV =
@@ -21,6 +21,14 @@ const SAFE_LOCAL_ARTWORK = [
 
 const BHOJPURI_KEYWORDS =
   /(bhojpuri|भोजपुरी|pawan singh|पवन सिंह|khesari|खेसारी|shilpi raj|शिल्पी राज|neelkamal|नीलकमल|arvind akela|kallu|कल्लू|pramod premi|प्रमोद प्रेमी|rites[h]? pandey|रितेश पांडे|dinesh lal|nirahua|निरहुआ|ant[a]?ra singh|अंतरा सिंह|samar singh|समर सिंह|tuntun yadav|टुनटुन यादव|gunjan singh|गुंजन सिंह|ankush raja|अंकुश राजा|magahi|मगही|maithili|मैथिली|wave music|aadishakti|worldwide records bhojpuri|saregama hum bhojpuri|team films bhojpuri|annapurna films|vr music)/i;
+
+const SONG_KEYWORDS =
+  /(song|gaana|music|dj|remix|lyrical|official video|audio|jukebox|singer|bhojpuri|bollywood|arijit|jubin|pawan singh|khesari|shilpi raj|neelkamal|t-series|wave music|saregama|गीत|गाना|म्यूजिक|डीजे|रीमिक्स)/i;
+
+function detectContentType(item: FeedItem): 'song' | 'video' {
+  const combined = `${item.title} ${item.channel}`;
+  return SONG_KEYWORDS.test(combined) ? 'song' : 'video';
+}
 
 function detectSongLanguage(item: FeedItem): 'bhojpuri' | 'hindi' {
   const combined = `${item.title} ${item.channel}`;
@@ -83,10 +91,15 @@ function updateSafePosition(duration: number, position: number) {
 }
 
 function relatedQueryFor(item: FeedItem): string {
-  const lang = detectSongLanguage(item);
+  const type = detectContentType(item);
   const cleanTitle = item.title.split('|')[0].replace(/[#].*$/, '').trim();
-  const base = `${item.channel} ${cleanTitle}`.slice(0, 140).trim() || item.channel;
-  return lang === 'bhojpuri' ? `${base} Bhojpuri song` : `${base} Hindi Bollywood song`;
+  const base = `${item.channel} ${cleanTitle}`.slice(0, 120).trim() || item.channel;
+
+  if (type === 'song') {
+    const lang = detectSongLanguage(item);
+    return lang === 'bhojpuri' ? `${base} Bhojpuri song` : `${base} Hindi Bollywood song`;
+  }
+  return base;
 }
 
 function parkHostInBackground(el: HTMLDivElement) {
@@ -464,13 +477,15 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     setCanSkip(index > 0 || filtered.length > 0);
   }, []);
 
-  const ensureRelated = useCallback(async (): Promise<void> => {
+  const ensureRelated = useCallback(async (force = false): Promise<void> => {
     const current = currentItemRef.current;
     if (!current || fetchingRef.current) return;
-    if (upNextRef.current.length >= RELATED_THRESHOLD) return;
+    if (!force && upNextRef.current.length >= RELATED_THRESHOLD) return;
     fetchingRef.current = true;
     setQueueLoading(true);
-    const targetLang = detectSongLanguage(current);
+    const targetType = detectContentType(current);
+    const targetLang = targetType === 'song' ? detectSongLanguage(current) : null;
+
     try {
       const videos = await searchVideos(relatedQueryFor(current));
       if (currentItemRef.current !== current) return;
@@ -478,11 +493,19 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       for (const item of queueRef.current) known.add(item.id);
       for (const id of playedRef.current) known.add(id);
       for (const id of failedRef.current) known.add(id);
-      const sameLangFresh = videos
-        .filter((item) => !known.has(item.id) && detectSongLanguage(item) === targetLang)
+
+      const matched = videos
+        .filter((item) => {
+          if (known.has(item.id)) return false;
+          if (targetType === 'song') {
+            return detectContentType(item) === 'song' && detectSongLanguage(item) === targetLang;
+          }
+          return true;
+        })
         .slice(0, RELATED_FETCH_LIMIT);
-      if (sameLangFresh.length > 0) {
-        queueRef.current = [...queueRef.current, ...sameLangFresh];
+
+      if (matched.length > 0) {
+        queueRef.current = [...queueRef.current, ...matched];
         updateUpNext();
         if (!window.__GRB_VIDEO_MODE__ && upNextRef.current[0]) {
           void prefetchNextAudio(upNextRef.current[0]);
@@ -557,7 +580,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         }
       }
 
-      void ensureRelated();
+      void ensureRelated(true);
 
       if (window.__GRB_VIDEO_MODE__ && !document.hidden) {
         setStatus('ready');
@@ -622,7 +645,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       void play(next, queueRef.current);
       return;
     }
-    void ensureRelated().then(() => {
+    void ensureRelated(true).then(() => {
       if (requestIdRef.current !== requestId) return;
       const fresh = upNextRef.current[0];
       if (fresh) void play(fresh, queueRef.current);
@@ -947,3 +970,4 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }
+
