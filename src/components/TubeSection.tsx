@@ -70,11 +70,12 @@ export default function TubeSection({
     playNextRef.current = player.playNext;
   }, [player.playNext]);
 
+  // App.tsx के बैक बटन को बताने के लिए कि बड़ा प्लेयर खुला है या नहीं
   useEffect(() => {
     watchOpenRef.current = watchOpen;
+    (window as unknown as { __GRB_WATCH_OPEN__?: boolean }).__GRB_WATCH_OPEN__ = watchOpen;
   }, [watchOpen]);
 
-  // ग्लोबल मिनी-प्लेयर इवेंट
   useEffect(() => {
     const onForceMinimize = () => {
       if (watchOpenRef.current) {
@@ -87,74 +88,6 @@ export default function TubeSection({
       window.removeEventListener('grb-minimize-player', onForceMinimize);
     };
   }, []);
-
-  // पक्का Android बैक बटन सपोर्ट (Capacitor + Hardware Back + Browser popstate)
-  useEffect(() => {
-    const minimizeIfOpen = (e?: Event) => {
-      if (watchOpenRef.current) {
-        if (e && typeof e.preventDefault === 'function') e.preventDefault();
-        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-        setWatchOpen(false);
-        setDragOffset(0);
-        return true;
-      }
-      return false;
-    };
-
-    if (watchOpen) {
-      window.history.pushState({ grbWatch: true }, '');
-    }
-
-    const onPopState = () => {
-      minimizeIfOpen();
-    };
-    const onHardwareBack = (e: Event) => {
-      minimizeIfOpen(e);
-    };
-
-    window.addEventListener('popstate', onPopState);
-    document.addEventListener('backbutton', onHardwareBack, true);
-
-    let capHandle: { remove?: () => void } | null = null;
-    try {
-      const cap = (window as unknown as {
-        Capacitor?: {
-          Plugins?: {
-            App?: {
-              addListener?: (
-                name: string,
-                cb: () => void
-              ) => Promise<{ remove: () => void }> | { remove: () => void };
-            };
-          };
-        };
-      }).Capacitor;
-      const appPlugin = cap?.Plugins?.App;
-      if (appPlugin?.addListener) {
-        const res = appPlugin.addListener('backButton', () => {
-          if (watchOpenRef.current) {
-            setWatchOpen(false);
-            setDragOffset(0);
-          }
-        });
-        if (res && typeof (res as Promise<{ remove: () => void }>).then === 'function') {
-          void (res as Promise<{ remove: () => void }>).then((h) => {
-            capHandle = h;
-          });
-        } else {
-          capHandle = res as { remove: () => void };
-        }
-      }
-    } catch {}
-
-    return () => {
-      window.removeEventListener('popstate', onPopState);
-      document.removeEventListener('backbutton', onHardwareBack, true);
-      try {
-        capHandle?.remove?.();
-      } catch {}
-    };
-  }, [watchOpen]);
 
   useEffect(() => {
     const newId = player.track?.id ?? null;
@@ -396,7 +329,7 @@ export default function TubeSection({
     setPullDistance(0);
   };
 
-  // Pointer Events (Android WebView पर 100% सही Swipe Down)
+  // टाइटल पट्टी पर उंगली से नीचे खींचकर मिनी-प्लेयर बनाएँ
   const handlePlayerPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     swipeStartYRef.current = event.clientY;
     setDragOffset(0);
@@ -423,13 +356,13 @@ export default function TubeSection({
     setDragOffset(0);
   };
 
+  // सिर्फ़ वही गाना प्लेयर को भेजें — ताकि नीचे क्रिकेट/व्लॉग न आएँ और PlayerContext सिर्फ़ नए मिलते-जुलते गाने भरे
   const handlePlaySong = (picked: (typeof items)[number]) => {
     setInlineAudioOnly(false);
     setWatchOpen(true);
     setDragOffset(0);
     window.__GRB_VIDEO_MODE__ = true;
-    const restOfFeed = items.filter((v) => v.id !== picked.id);
-    player.play(picked, [picked, ...restOfFeed]);
+    player.play(picked, [picked]);
   };
 
   return (
@@ -468,23 +401,6 @@ export default function TubeSection({
               : 'sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl'
           }
         >
-          {watchOpen && (
-            <div
-              onPointerDown={handlePlayerPointerDown}
-              onPointerMove={handlePlayerPointerMove}
-              onPointerUp={handlePlayerPointerUp}
-              onPointerCancel={handlePlayerPointerUp}
-              onClick={() => {
-                setWatchOpen(false);
-                setDragOffset(0);
-              }}
-              className="flex h-9 w-full shrink-0 cursor-grab touch-none items-center justify-center gap-2 bg-[#111] active:cursor-grabbing"
-            >
-              <span className="h-1.5 w-12 rounded-full bg-zinc-400" />
-              <span className="text-[10px] font-bold text-zinc-400">नीचे खींचें या टैप करें (छोटा करें)</span>
-            </div>
-          )}
-
           <div className="relative aspect-video w-full shrink-0 bg-black">
             {!inlineAudioOnly ? (
               <iframe
@@ -538,10 +454,7 @@ export default function TubeSection({
           >
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold text-white">{player.track.title}</p>
-              <p className="truncate text-[10px] text-zinc-400">
-                {player.track.channel}
-                {watchOpen ? ' • नीचे खींचकर छोटा करें' : ' • बड़ा करने के लिए टैप करें'}
-              </p>
+              <p className="truncate text-[10px] text-zinc-400">{player.track.channel}</p>
             </div>
 
             <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -714,3 +627,4 @@ export default function TubeSection({
     </div>
   );
 }
+
