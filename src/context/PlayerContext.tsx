@@ -5,7 +5,7 @@ import { fetchStreamLinks, searchVideos, thumbnailUrl, type FeedItem, type Playe
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
 
 const RELATED_THRESHOLD = 4;
-const RELATED_FETCH_LIMIT = 10;
+const RELATED_FETCH_LIMIT = 12;
 const SEEK_SECONDS = 10;
 const MAX_CACHE_ITEMS = 40;
 const SILENT_UNLOCK_WAV =
@@ -20,7 +20,7 @@ const SAFE_LOCAL_ARTWORK = [
 ];
 
 const BHOJPURI_KEYWORDS =
-  /(bhojpuri|भोजपुरी|pawan singh|पवन सिंह|khesari|खेसारी|shilpi raj|शिल्पी राज|neelkamal|नीलकमल|arvind akela|kallu|कल्लू|pramod premi|प्रमोद प्रेमी|rites[h]? pandey|रितेश पांडे|dinesh lal|nirahua|निरहुआ|ant[a]?ra singh|अंतरा सिंह|samar singh|समर सिंह|tuntun yadav|टुनटुन यादव|gunjan singh|गुंजन सिंह|ankush raja|अंकुश राजा|magahi|मगही|maithili|मैथिली|wave music|aadishakti|worldwide records bhojpuri|saregama hum bhojpuri|team films bhojpuri|annapurna films|vr music)/i;
+  /(bhojpuri|भोजपुरी|pawan singh|पवन सिंह|khesari|खेसारी|shilpi raj|शिल्पी राज|neelkamal|नीलकमल|arvind akela|kallu|कल्लू|pramod premi|प्रमोद प्रेमी|rites[h]? pandey|रितेश पांडे|dinesh lal|nirahua|निरहुआ|ant[a]?ra singh|अंतरा सिंह|samar singh|समर सिंह|tuntun yadav|टुनटुन यादव|gunjan singh|गुंजन सिंह|ankush raja|अंकुश राजा|magahi|मगही|maithili|मैथिली|wave music|aadishakti|worldwide records bhojpuri|saregama hum bhojpuri|team films bhojpuri|annapurna films|vr music|sur music)/i;
 
 const SONG_KEYWORDS =
   /(song|gaana|music|dj|remix|lyrical|official video|audio|jukebox|singer|bhojpuri|bollywood|arijit|jubin|pawan singh|khesari|shilpi raj|neelkamal|t-series|wave music|saregama|गीत|गाना|म्यूजिक|डीजे|रीमिक्स)/i;
@@ -93,11 +93,11 @@ function updateSafePosition(duration: number, position: number) {
 function relatedQueryFor(item: FeedItem): string {
   const type = detectContentType(item);
   const cleanTitle = item.title.split('|')[0].replace(/[#].*$/, '').trim();
-  const base = `${item.channel} ${cleanTitle}`.slice(0, 120).trim() || item.channel;
+  const base = `${item.channel} ${cleanTitle}`.slice(0, 90).trim() || item.channel;
 
   if (type === 'song') {
     const lang = detectSongLanguage(item);
-    return lang === 'bhojpuri' ? `${base} Bhojpuri song` : `${base} Hindi Bollywood song`;
+    return lang === 'bhojpuri' ? `${base} Bhojpuri song` : `${base} Hindi song`;
   }
   return base;
 }
@@ -487,25 +487,45 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     const targetLang = targetType === 'song' ? detectSongLanguage(current) : null;
 
     try {
-      const videos = await searchVideos(relatedQueryFor(current));
+      let videos = await searchVideos(relatedQueryFor(current));
       if (currentItemRef.current !== current) return;
+
       const known = new Set<string>();
       for (const item of queueRef.current) known.add(item.id);
       for (const id of playedRef.current) known.add(id);
       for (const id of failedRef.current) known.add(id);
 
-      const matched = videos
-        .filter((item) => {
-          if (known.has(item.id)) return false;
-          if (targetType === 'song') {
-            return detectContentType(item) === 'song' && detectSongLanguage(item) === targetLang;
-          }
-          return true;
-        })
-        .slice(0, RELATED_FETCH_LIMIT);
+      let uniqueFresh = videos.filter((item) => !known.has(item.id));
 
-      if (matched.length > 0) {
-        queueRef.current = [...queueRef.current, ...matched];
+      // अगर पहली खोज में कुछ न मिले तो उसी भाषा के ताज़ा वीडियो/गाने लाएँ
+      if (uniqueFresh.length < 3) {
+        const fallbackQuery =
+          targetType === 'song'
+            ? targetLang === 'bhojpuri'
+              ? 'New Bhojpuri Songs 2026'
+              : 'New Bollywood Songs 2026'
+            : 'Trending India videos 2026';
+        const fallbackVideos = await searchVideos(fallbackQuery);
+        if (currentItemRef.current !== current) return;
+        for (const item of fallbackVideos) {
+          if (!known.has(item.id) && !uniqueFresh.some((v) => v.id === item.id)) {
+            uniqueFresh.push(item);
+          }
+        }
+      }
+
+      const strictMatched = uniqueFresh.filter((item) => {
+        if (targetType === 'song') {
+          return detectContentType(item) === 'song' && detectSongLanguage(item) === targetLang;
+        }
+        return true;
+      });
+
+      // सख़्त फ़िल्टर से लिस्ट कभी खाली न हो, इसलिए कम मिलने पर बाकी असली वीडियो भी जोड़ दें
+      const finalMatched = (strictMatched.length >= 3 ? strictMatched : uniqueFresh).slice(0, RELATED_FETCH_LIMIT);
+
+      if (finalMatched.length > 0) {
+        queueRef.current = [...queueRef.current, ...finalMatched];
         updateUpNext();
         if (!window.__GRB_VIDEO_MODE__ && upNextRef.current[0]) {
           void prefetchNextAudio(upNextRef.current[0]);
@@ -970,4 +990,3 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }
-
