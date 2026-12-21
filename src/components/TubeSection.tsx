@@ -20,7 +20,7 @@ interface TubeSectionProps {
 }
 
 const PULL_THRESHOLD = 72;
-const SWIPE_DOWN_MINIMIZE_PX = 55;
+const SWIPE_DOWN_MINIMIZE_PX = 45;
 const ALL_MIX_QUERIES = [
   'Trending India videos 2026',
   'New Bhojpuri Hindi songs 2026',
@@ -50,13 +50,16 @@ export default function TubeSection({
   const lastDurRef = useRef<number>(0);
 
   const [pullDistance, setPullDistance] = useState(0);
+  const [dragOffset, setDragOffset] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [inlineAudioOnly, setInlineAudioOnly] = useState(false);
   const [allTabActive, setAllTabActive] = useState(query === DEFAULT_FEED_QUERY);
   const [watchOpen, setWatchOpen] = useState(false);
+
   const inlineAudioRef = useRef(inlineAudioOnly);
   const playNextRef = useRef(player.playNext);
   const trackIdRef = useRef(player.track?.id ?? null);
+  const watchOpenRef = useRef(watchOpen);
 
   useEffect(() => {
     inlineAudioRef.current = inlineAudioOnly;
@@ -67,16 +70,77 @@ export default function TubeSection({
     playNextRef.current = player.playNext;
   }, [player.playNext]);
 
-  // बैक बटन दबाने पर पूरा ऐप बंद होने से पहले बड़ा प्लेयर छोटा (मिनी-प्लेयर) हो जाएगा
   useEffect(() => {
-    if (!watchOpen) return;
-    window.history.pushState({ grbWatch: true }, '');
+    watchOpenRef.current = watchOpen;
+  }, [watchOpen]);
+
+  // पक्का Android बैक बटन सपोर्ट (Capacitor + Cordova + Browser popstate)
+  useEffect(() => {
+    const minimizeIfOpen = (e?: Event) => {
+      if (watchOpenRef.current) {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        setWatchOpen(false);
+        setDragOffset(0);
+        return true;
+      }
+      return false;
+    };
+
+    // 1. Browser / WebView popstate
+    if (watchOpen) {
+      window.history.pushState({ grbWatch: true }, '');
+    }
     const onPopState = () => {
-      setWatchOpen(false);
+      minimizeIfOpen();
     };
     window.addEventListener('popstate', onPopState);
+
+    // 2. Android hardware backbutton event
+    const onHardwareBack = (e: Event) => {
+      minimizeIfOpen(e);
+    };
+    document.addEventListener('backbutton', onHardwareBack, true);
+
+    // 3. Capacitor App plugin listener (अगर विंडो पर मौजूद हो)
+    let capHandle: { remove?: () => void } | null = null;
+    try {
+      const cap = (window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                name: string,
+                cb: () => void
+              ) => Promise<{ remove: () => void }> | { remove: () => void };
+            };
+          };
+        };
+      }).Capacitor;
+      const appPlugin = cap?.Plugins?.App;
+      if (appPlugin?.addListener) {
+        const res = appPlugin.addListener('backButton', () => {
+          if (watchOpenRef.current) {
+            setWatchOpen(false);
+            setDragOffset(0);
+          }
+        });
+        if (res && typeof (res as Promise<{ remove: () => void }>).then === 'function') {
+          void (res as Promise<{ remove: () => void }>).then((h) => {
+            capHandle = h;
+          });
+        } else {
+          capHandle = res as { remove: () => void };
+        }
+      }
+    } catch {}
+
     return () => {
       window.removeEventListener('popstate', onPopState);
+      document.removeEventListener('backbutton', onHardwareBack, true);
+      try {
+        capHandle?.remove?.();
+      } catch {}
     };
   }, [watchOpen]);
 
@@ -90,10 +154,12 @@ export default function TubeSection({
     if (!newId) {
       window.__GRB_VIDEO_MODE__ = false;
       setWatchOpen(false);
+      setDragOffset(0);
       return;
     }
 
     setWatchOpen(true);
+    setDragOffset(0);
     if (document.hidden || inlineAudioRef.current) {
       setInlineAudioOnly(true);
       window.__GRB_VIDEO_MODE__ = false;
@@ -287,7 +353,7 @@ export default function TubeSection({
   };
 
   const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
-    if (!isAtScrollTop() || refreshing) {
+    if (!isAtScrollTop() || refreshing || watchOpen) {
       touchStartYRef.current = null;
       return;
     }
@@ -295,7 +361,7 @@ export default function TubeSection({
   };
 
   const handleTouchMove = (event: TouchEvent<HTMLDivElement>) => {
-    if (touchStartYRef.current === null || refreshing) return;
+    if (touchStartYRef.current === null || refreshing || watchOpen) return;
     if (!isAtScrollTop()) {
       touchStartYRef.current = null;
       setPullDistance(0);
@@ -318,24 +384,41 @@ export default function TubeSection({
     setPullDistance(0);
   };
 
-  const handleHeaderSwipeStart = (event: TouchEvent<HTMLDivElement>) => {
+  // YouTube जैसा लाइव Swipe Down (उंगली के साथ नीचे खिसकेगा)
+  const handlePlayerSwipeStart = (event: TouchEvent<HTMLDivElement>) => {
     swipeStartYRef.current = event.touches[0]?.clientY ?? null;
+    setDragOffset(0);
   };
 
-  const handleHeaderSwipeEnd = (event: TouchEvent<HTMLDivElement>) => {
+  const handlePlayerSwipeMove = (event: TouchEvent<HTMLDivElement>) => {
+    if (swipeStartYRef.current === null) return;
+    const currentY = event.touches[0]?.clientY ?? swipeStartYRef.current;
+    const delta = currentY - swipeStartYRef.current;
+    if (delta > 0) {
+      setDragOffset(Math.min(delta, 220));
+    } else {
+      setDragOffset(0);
+    }
+  };
+
+  const handlePlayerSwipeEnd = (event: TouchEvent<HTMLDivElement>) => {
     if (swipeStartYRef.current === null) return;
     const endY = event.changedTouches[0]?.clientY ?? swipeStartYRef.current;
-    if (endY - swipeStartYRef.current >= SWIPE_DOWN_MINIMIZE_PX) {
+    const delta = endY - swipeStartYRef.current;
+    swipeStartYRef.current = null;
+    if (delta >= SWIPE_DOWN_MINIMIZE_PX || dragOffset >= SWIPE_DOWN_MINIMIZE_PX) {
       setWatchOpen(false);
     }
-    swipeStartYRef.current = null;
+    setDragOffset(0);
   };
 
   const handlePlaySong = (picked: (typeof items)[number]) => {
     setInlineAudioOnly(false);
     setWatchOpen(true);
+    setDragOffset(0);
     window.__GRB_VIDEO_MODE__ = true;
-    player.play(picked, [picked]);
+    const restOfFeed = items.filter((v) => v.id !== picked.id);
+    player.play(picked, [picked, ...restOfFeed]);
   };
 
   return (
@@ -366,7 +449,25 @@ export default function TubeSection({
       )}
 
       {player.track && (
-        <div className={watchOpen ? 'fixed inset-0 z-50 flex flex-col bg-[#080808]' : 'sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl'}>
+        <div
+          style={watchOpen && dragOffset > 0 ? { transform: `translateY(${dragOffset}px)`, transition: 'none' } : undefined}
+          className={
+            watchOpen
+              ? 'fixed inset-0 z-50 flex flex-col bg-[#080808] transition-transform duration-200'
+              : 'sticky top-0 z-40 border-b border-[#222] bg-black shadow-2xl'
+          }
+        >
+          {watchOpen && (
+            <div
+              onTouchStart={handlePlayerSwipeStart}
+              onTouchMove={handlePlayerSwipeMove}
+              onTouchEnd={handlePlayerSwipeEnd}
+              className="flex h-6 w-full shrink-0 touch-none items-center justify-center bg-black"
+            >
+              <span className="h-1 w-12 rounded-full bg-zinc-500" />
+            </div>
+          )}
+
           <div className="relative aspect-video w-full shrink-0 bg-black">
             {!inlineAudioOnly ? (
               <iframe
@@ -407,12 +508,13 @@ export default function TubeSection({
           </div>
 
           <div
-            onTouchStart={watchOpen ? handleHeaderSwipeStart : undefined}
-            onTouchEnd={watchOpen ? handleHeaderSwipeEnd : undefined}
+            onTouchStart={watchOpen ? handlePlayerSwipeStart : undefined}
+            onTouchMove={watchOpen ? handlePlayerSwipeMove : undefined}
+            onTouchEnd={watchOpen ? handlePlayerSwipeEnd : undefined}
             onClick={() => {
               if (!watchOpen) setWatchOpen(true);
             }}
-            className={`flex shrink-0 items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0d0d0d] px-3 py-2 ${
+            className={`flex shrink-0 touch-none items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0d0d0d] px-3 py-2.5 ${
               !watchOpen ? 'cursor-pointer' : ''
             }`}
           >
@@ -420,7 +522,7 @@ export default function TubeSection({
               <p className="truncate text-xs font-bold text-white">{player.track.title}</p>
               <p className="truncate text-[10px] text-zinc-400">
                 {player.track.channel}
-                {!watchOpen && ' • बड़ा करने के लिए टैप करें'}
+                {watchOpen ? ' • नीचे खींचकर छोटा करें' : ' • बड़ा करने के लिए टैप करें'}
               </p>
             </div>
 
@@ -455,7 +557,10 @@ export default function TubeSection({
               {watchOpen && (
                 <button
                   type="button"
-                  onClick={() => setWatchOpen(false)}
+                  onClick={() => {
+                    setWatchOpen(false);
+                    setDragOffset(0);
+                  }}
                   aria-label="Minimize player"
                   className="rounded-full bg-[#1c1c1c] p-1.5 text-zinc-300 hover:text-white"
                 >
