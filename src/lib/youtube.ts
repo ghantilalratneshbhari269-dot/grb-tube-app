@@ -61,21 +61,19 @@ const FALLBACK_VIDEOS: FeedItem[] = [
 ];
 
 const SCROLL_VARIATIONS = [
-  'new hit songs 2026',
-  'latest dj remix song',
-  'superhit video song',
-  'trending music 2026',
-  'nonstop dj songs',
-  'viral video song',
+  'latest 2026',
+  'trending india',
+  'viral video 2026',
+  'new video 2026',
+  'popular today',
+  'best moments',
 ];
 
-// Wake Render server & clean expired device memory in background when app opens
 if (typeof window !== 'undefined') {
   fetch(`${GRB_SERVER_URL}/health`, { mode: 'no-cors' }).catch(() => {});
   cleanupExpiredGrbMemory().catch(() => {});
 }
 
-// Warm up top tracks on server + device memory in background
 export function prefetchTracksInBackground(videos: FeedItem[]): void {
   const ids = videos
     .slice(0, 5)
@@ -230,17 +228,15 @@ export async function searchVideosPaginated(
   order: SearchSort = 'relevance',
   pageToken?: string | null
 ): Promise<SearchPage> {
-  const cleanQuery = query.trim() || 'Bhojpuri new hit songs 2026';
+  const cleanQuery = query.trim() || 'Trending India videos 2026';
   try {
     if (pageToken?.startsWith('grb:')) {
       const pageNum = Number(pageToken.slice('grb:'.length)) || 2;
       return await searchGrbServer(cleanQuery, order, pageNum);
     }
     if (!pageToken) {
-      // 1. Check on-device GRB Memory first for 0ms instant response
       const cachedVideos = await getSearchFromDevice<FeedItem[]>(`${cleanQuery}:${order}`);
       if (Array.isArray(cachedVideos) && cachedVideos.length > 0) {
-        // Refresh cache silently in background for next time
         fetchFreshSearch(cleanQuery, order).catch(() => {});
         prefetchTracksInBackground(cachedVideos);
         return {
@@ -249,7 +245,6 @@ export async function searchVideosPaginated(
         };
       }
 
-      // 2. Otherwise race GRB Server + Piped + Invidious and save to device memory
       return await fetchFreshSearch(cleanQuery, order);
     }
   } catch {}
@@ -285,7 +280,6 @@ export async function fetchStreamLinks(videoId: string): Promise<StreamLinks> {
     return { audioUrl: null, videoUrl: null };
   }
 
-  // 1. Instant lookup from on-device GRB Memory (zero delay on Home/Power button)
   const cached = await getStreamFromDevice(videoId);
   if (cached && (cached.audioUrl || cached.videoUrl)) {
     return {
