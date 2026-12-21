@@ -1,12 +1,26 @@
 import { DEFAULT_FEED_QUERY } from '@/data/feed';
-import { searchVideosPage, sortVideos, type SearchPage, type SearchSort, type Video } from '@/lib/youtube';
+import {
+  searchVideosPaginated,
+  sortVideos,
+  type FeedItem,
+  type SearchPage,
+  type SearchSort,
+} from '@/lib/youtube';
 
-const HOME_FEED_QUERIES = ['Bhojpuri hit songs 2026', 'Bhojpuri new song latest', 'Bhojpuri trending songs'];
+const HOME_FEED_QUERIES = [
+  'Trending India videos 2026',
+  'New Bhojpuri Hindi songs 2026',
+  'Cricket highlights India comedy vlog 2026',
+];
 
-async function fetchHomeFeed(signal?: AbortSignal): Promise<SearchPage> {
-  const results = await Promise.allSettled(HOME_FEED_QUERIES.map((query) => searchVideosPage(query, signal)));
-  const unique = new Map<string, Video>();
+async function fetchHomeFeed(): Promise<SearchPage> {
+  const results = await Promise.allSettled(
+    HOME_FEED_QUERIES.map((query) => searchVideosPaginated(query, 'relevance'))
+  );
+
+  const unique = new Map<string, FeedItem>();
   let nextPageToken: string | null = null;
+
   for (const result of results) {
     if (result.status !== 'fulfilled') continue;
     for (const video of result.value.videos) {
@@ -14,17 +28,20 @@ async function fetchHomeFeed(signal?: AbortSignal): Promise<SearchPage> {
     }
     nextPageToken ??= result.value.nextPageToken;
   }
-  if (unique.size === 0) throw new Error('No home feed results');
-  return { videos: sortVideos([...unique.values()], 'views'), nextPageToken };
+
+  return {
+    videos: sortVideos([...unique.values()], 'viewCount'),
+    nextPageToken,
+  };
 }
 
 export function loadFeed(
   query: string,
-  signal?: AbortSignal,
+  _signal?: AbortSignal,
   sort: SearchSort = 'relevance',
   pageToken?: string
 ): Promise<SearchPage> {
   return query === DEFAULT_FEED_QUERY && sort === 'relevance' && !pageToken
-    ? fetchHomeFeed(signal)
-    : searchVideosPage(query, signal, sort, pageToken);
+    ? fetchHomeFeed()
+    : searchVideosPaginated(query, sort, pageToken);
 }
