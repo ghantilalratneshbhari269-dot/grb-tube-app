@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type TouchEvent } from 'react';
-import { Loader2, RefreshCw, RotateCw, Tv, Music, X } from 'lucide-react';
+import { Loader2, RefreshCw, RotateCw, Tv, Music, X, Play } from 'lucide-react';
 import VideoCard from '@/components/VideoCard';
 import {
   FEED_CATEGORIES,
@@ -20,6 +20,17 @@ interface TubeSectionProps {
 }
 
 const PULL_THRESHOLD = 72;
+const ALL_MIX_QUERIES = [
+  'Trending India videos 2026',
+  'New Bhojpuri Hindi songs 2026',
+  'Cricket highlights India comedy vlog 2026',
+  'Viral shorts comedy sports India 2026',
+];
+
+function pickAllMixQuery(current: string): string {
+  const others = ALL_MIX_QUERIES.filter((q) => q !== current);
+  return others[Math.floor(Math.random() * others.length)] || ALL_MIX_QUERIES[0];
+}
 
 export default function TubeSection({
   query,
@@ -33,10 +44,13 @@ export default function TubeSection({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const videoEndedLockRef = useRef<string | null>(null);
+  const lastTimeRef = useRef<number>(0);
+  const lastDurRef = useRef<number>(0);
 
   const [pullDistance, setPullDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [inlineAudioOnly, setInlineAudioOnly] = useState(false);
+  const [allTabActive, setAllTabActive] = useState(false);
   const inlineAudioRef = useRef(inlineAudioOnly);
   const playNextRef = useRef(player.playNext);
   const trackIdRef = useRef(player.track?.id ?? null);
@@ -54,6 +68,8 @@ export default function TubeSection({
     const newId = player.track?.id ?? null;
     trackIdRef.current = newId;
     videoEndedLockRef.current = null;
+    lastTimeRef.current = 0;
+    lastDurRef.current = 0;
 
     if (!newId) {
       window.__GRB_VIDEO_MODE__ = false;
@@ -101,6 +117,26 @@ export default function TubeSection({
           const cur = parsed.info.currentTime;
           const currentId = trackIdRef.current;
 
+          if (typeof dur === 'number' && Number.isFinite(dur) && dur > 1) {
+            lastDurRef.current = dur;
+          }
+          if (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) {
+            lastTimeRef.current = cur;
+            if (
+              lastDurRef.current > 1 &&
+              'mediaSession' in navigator &&
+              typeof navigator.mediaSession.setPositionState === 'function'
+            ) {
+              try {
+                navigator.mediaSession.setPositionState({
+                  duration: lastDurRef.current,
+                  playbackRate: 1,
+                  position: Math.min(cur, lastDurRef.current),
+                });
+              } catch {}
+            }
+          }
+
           if (
             currentId &&
             videoEndedLockRef.current !== currentId &&
@@ -129,7 +165,6 @@ export default function TubeSection({
       window.dispatchEvent(new Event('grb-force-audio'));
     };
 
-    // नोटिफिकेशन से या बैकग्राउंड से ऐप में वापस आते ही ऑटोमैटिक वीडियो चालू
     const switchToVideoAuto = () => {
       if (!trackIdRef.current) return;
       setInlineAudioOnly(false);
@@ -155,23 +190,45 @@ export default function TubeSection({
       }
     };
 
+    const onVideoSeekTo = (e: Event) => {
+      const target = (e as CustomEvent<{ time?: number }>).detail?.time;
+      if (typeof target === 'number' && Number.isFinite(target) && target >= 0) {
+        lastTimeRef.current = target;
+        sendYtCommand('seekTo', [target, true]);
+      }
+    };
+
+    const onVideoSeekBy = (e: Event) => {
+      const delta = (e as CustomEvent<{ seconds?: number }>).detail?.seconds;
+      if (typeof delta === 'number' && Number.isFinite(delta)) {
+        const next = Math.max(0, lastTimeRef.current + delta);
+        const clamped = lastDurRef.current > 1 ? Math.min(lastDurRef.current, next) : next;
+        lastTimeRef.current = clamped;
+        sendYtCommand('seekTo', [clamped, true]);
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('grb-power-lock', switchToAudioOnLock);
     window.addEventListener('grb-switch-to-video', switchToVideoAuto);
     window.addEventListener('grb-video-pause', onVideoPause);
     window.addEventListener('grb-video-play', onVideoPlay);
+    window.addEventListener('grb-video-seek-to', onVideoSeekTo);
+    window.addEventListener('grb-video-seek-by', onVideoSeekBy);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('grb-power-lock', switchToAudioOnLock);
       window.removeEventListener('grb-switch-to-video', switchToVideoAuto);
       window.removeEventListener('grb-video-pause', onVideoPause);
       window.removeEventListener('grb-video-play', onVideoPlay);
+      window.removeEventListener('grb-video-seek-to', onVideoSeekTo);
+      window.removeEventListener('grb-video-seek-by', onVideoSeekBy);
     };
   }, []);
 
   const isBhojpuriMix = query === DEFAULT_FEED_QUERY || BHOJPURI_FRESH_MIXES.includes(query);
   const isHindiMix = HINDI_FRESH_MIXES.includes(query);
-  const isMixFeed = isBhojpuriMix || isHindiMix;
+  const isMixFeed = isBhojpuriMix || isHindiMix || allTabActive;
 
   useEffect(() => {
     if (source !== 'loading') {
@@ -194,7 +251,9 @@ export default function TubeSection({
 
   const triggerFreshRefresh = () => {
     setRefreshing(true);
-    if (isMixFeed) {
+    if (allTabActive) {
+      onSelectQuery(pickAllMixQuery(query));
+    } else if (isMixFeed) {
       const nextQuery = pickNextFreshQuery(query);
       onSelectQuery(nextQuery);
     } else if (isHindiQuery(query)) {
@@ -245,7 +304,7 @@ export default function TubeSection({
   const handlePlaySong = (picked: (typeof items)[number]) => {
     setInlineAudioOnly(false);
     window.__GRB_VIDEO_MODE__ = true;
-    player.play(picked, items);
+    player.play(picked, [picked]);
     void appendRelatedFor(picked);
   };
 
@@ -264,12 +323,14 @@ export default function TubeSection({
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing || pullDistance >= PULL_THRESHOLD ? 'animate-spin' : ''}`} />
           <span>
             {refreshing
-              ? isHindiQuery(query)
+              ? allTabActive
+                ? 'नए मिक्स वीडियो लोड हो रहे हैं...'
+                : isHindiQuery(query)
                 ? 'नए हिंदी गाने लोड हो रहे हैं...'
                 : 'नए भोजपुरी गाने लोड हो रहे हैं...'
               : pullDistance >= PULL_THRESHOLD
-              ? 'छोड़ें — नए गाने लाने के लिए'
-              : 'नए गाने लाने के लिए नीचे खींचें'}
+              ? 'छोड़ें — नए वीडियो लाने के लिए'
+              : 'नए वीडियो लाने के लिए नीचे खींचें'}
           </span>
         </div>
       )}
@@ -359,6 +420,23 @@ export default function TubeSection({
               </button>
             </div>
           </div>
+
+          {player.upNext.length > 0 && (
+            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto border-t border-[#1e1e1e] bg-[#0a0a0a] px-2.5 py-2">
+              <span className="shrink-0 text-[10px] font-bold text-cyan-300">अगले:</span>
+              {player.upNext.slice(0, 10).map((nextItem) => (
+                <button
+                  key={nextItem.id}
+                  type="button"
+                  onClick={() => handlePlaySong(nextItem)}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#2a2a2a] bg-[#161616] px-2 py-1 text-[10px] text-zinc-200 transition hover:border-cyan-400/50 active:scale-95"
+                >
+                  <Play className="h-2.5 w-2.5 text-cyan-400" />
+                  <span className="max-w-[140px] truncate">{nextItem.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -370,26 +448,31 @@ export default function TubeSection({
           className="flex shrink-0 items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-bold text-cyan-300 transition hover:bg-cyan-500/25 active:scale-95 disabled:opacity-50"
         >
           <RefreshCw className={`h-3 w-3 ${refreshing || source === 'loading' ? 'animate-spin' : ''}`} />
-          <span>{isHindiQuery(query) ? 'नए हिंदी' : 'नए गाने'}</span>
+          <span>{allTabActive ? 'नए वीडियो' : isHindiQuery(query) ? 'नए हिंदी' : 'नए गाने'}</span>
         </button>
 
         {FEED_CATEGORIES.map((category) => {
-          const isActive =
-            category.label === 'सभी भोजपुरी'
-              ? isBhojpuriMix
-              : category.label === 'हिंदी हिट्स'
-              ? isHindiMix && query !== 'Bollywood Romantic Songs 2026' && query !== 'Hindi DJ Remix Party Songs 2026'
-              : category.query === query;
+          const isAllButton = category.label === 'सभी भोजपुरी' || category.label === 'सभी';
+          const displayLabel = isAllButton ? 'सभी' : category.label;
+          const isActive = isAllButton
+            ? allTabActive || isBhojpuriMix
+            : !allTabActive &&
+              (category.label === 'हिंदी हिट्स'
+                ? isHindiMix && query !== 'Bollywood Romantic Songs 2026' && query !== 'Hindi DJ Remix Party Songs 2026'
+                : category.query === query);
           return (
             <button
               key={category.label}
               type="button"
               onClick={() => {
-                if (category.label === 'सभी भोजपुरी') {
-                  onSelectQuery(pickNextFreshQuery(DEFAULT_FEED_QUERY));
+                if (isAllButton) {
+                  setAllTabActive(true);
+                  onSelectQuery(pickAllMixQuery(query));
                 } else if (category.label === 'हिंदी हिट्स') {
+                  setAllTabActive(false);
                   onSelectQuery(pickNextFreshQuery('Bollywood New Songs 2026'));
                 } else {
+                  setAllTabActive(false);
                   onSelectQuery(category.query);
                 }
               }}
@@ -398,7 +481,7 @@ export default function TubeSection({
                 isActive ? 'bg-white font-bold text-black' : 'bg-[#222] text-zinc-300 hover:bg-[#2c2c2c]'
               }`}
             >
-              {category.label}
+              {displayLabel}
             </button>
           );
         })}
@@ -408,7 +491,13 @@ export default function TubeSection({
         {source === 'loading' && (
           <div className="flex flex-col items-center gap-2 py-12 text-xs text-zinc-400">
             <Loader2 className="h-6 w-6 animate-spin text-red-500" />
-            <p>{isHindiQuery(query) ? 'ताज़ा हिंदी गाने लोड हो रहे हैं...' : 'ताज़ा भोजपुरी गाने लोड हो रहे हैं...'}</p>
+            <p>
+              {allTabActive
+                ? 'ताज़ा मिक्स वीडियो लोड हो रहे हैं...'
+                : isHindiQuery(query)
+                ? 'ताज़ा हिंदी गाने लोड हो रहे हैं...'
+                : 'ताज़ा भोजपुरी गाने लोड हो रहे हैं...'}
+            </p>
           </div>
         )}
 
@@ -419,7 +508,7 @@ export default function TubeSection({
             className="mx-auto flex items-center gap-1.5 rounded-full border border-[#2a2a2a] bg-[#141414] px-3.5 py-1.5 text-[11px] font-semibold text-cyan-300 transition hover:bg-[#1a1a1a] active:scale-95"
           >
             <RotateCw className="h-3.5 w-3.5" />
-            लाइव नए गाने देखें
+            लाइव नए वीडियो देखें
           </button>
         )}
 
@@ -432,7 +521,7 @@ export default function TubeSection({
           <div ref={loadMoreRef} className="flex min-h-16 flex-col items-center justify-center gap-2 py-2 text-[11px] text-zinc-400">
             {loadingMore ? (
               <span className="flex items-center gap-1.5 text-cyan-300">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> और नए गाने लोड हो रहे हैं...
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> और नए वीडियो लोड हो रहे हैं...
               </span>
             ) : (
               <button
@@ -440,7 +529,7 @@ export default function TubeSection({
                 onClick={loadMore}
                 className="rounded-full border border-[#2d2d2d] bg-[#161616] px-4 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-cyan-400/50 active:scale-95"
               >
-                और नए गाने लोड करें
+                और नए वीडियो लोड करें
               </button>
             )}
           </div>
