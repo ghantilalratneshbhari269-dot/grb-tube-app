@@ -4,8 +4,8 @@ import { createPlayer, type YTPlayer } from '@/lib/ytPlayer';
 import { fetchStreamLinks, searchVideos, thumbnailUrl, type FeedItem, type PlayerTrack } from '@/lib/youtube';
 import { PlayerContext, type PlaybackStatus, type PlayerContextValue } from '@/context/playerContext';
 
-const RELATED_THRESHOLD = 4;
-const RELATED_FETCH_LIMIT = 12;
+const RELATED_THRESHOLD = 5;    // जब सिर्फ़ 5 गाने बचें, तभी नया बैच ढूँढेगा
+const RELATED_FETCH_LIMIT = 40; // एक ही बार में 40 नए गाने प्लेलिस्ट में जोड़ लेगा
 const SEEK_SECONDS = 10;
 const MAX_CACHE_ITEMS = 40;
 const SILENT_UNLOCK_WAV =
@@ -92,14 +92,24 @@ function updateSafePosition(duration: number, position: number) {
 
 function relatedQueryFor(item: FeedItem): string {
   const type = detectContentType(item);
-  const cleanTitle = item.title.split('|')[0].replace(/[#].*$/, '').trim();
-  const base = `${item.channel} ${cleanTitle}`.slice(0, 90).trim() || item.channel;
-
   if (type === 'song') {
     const lang = detectSongLanguage(item);
-    return lang === 'bhojpuri' ? `${base} Bhojpuri song` : `${base} Hindi song`;
+    if (lang === 'bhojpuri') {
+      const bhojpuriMix = [
+        'New Bhojpuri Hit Songs 2026',
+        'Latest Bhojpuri Trending Songs',
+        'Superhit Bhojpuri Songs Collection',
+      ];
+      return bhojpuriMix[Math.floor(Math.random() * bhojpuriMix.length)];
+    }
+    const hindiMix = [
+      'New Hindi Bollywood Songs 2026',
+      'Latest Hindi Trending Songs',
+      'Superhit Hindi Songs Collection',
+    ];
+    return hindiMix[Math.floor(Math.random() * hindiMix.length)];
   }
-  return base;
+  return item.channel || 'Trending India videos 2026';
 }
 
 function parkHostInBackground(el: HTMLDivElement) {
@@ -480,6 +490,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
   const ensureRelated = useCallback(async (force = false): Promise<void> => {
     const current = currentItemRef.current;
     if (!current || fetchingRef.current) return;
+    // अगर प्लेलिस्ट में पहले से 5 या ज़्यादा गाने बचे हैं, तो दोबारा खोजने की कोई ज़रूरत नहीं
     if (!force && upNextRef.current.length >= RELATED_THRESHOLD) return;
     fetchingRef.current = true;
     setQueueLoading(true);
@@ -487,7 +498,7 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
     const targetLang = targetType === 'song' ? detectSongLanguage(current) : null;
 
     try {
-      let videos = await searchVideos(relatedQueryFor(current));
+      const videos = await searchVideos(relatedQueryFor(current));
       if (currentItemRef.current !== current) return;
 
       const known = new Set<string>();
@@ -495,24 +506,20 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
       for (const id of playedRef.current) known.add(id);
       for (const id of failedRef.current) known.add(id);
 
-      let uniqueFresh = videos.filter((item) => !known.has(item.id));
+      const currentWords = current.title
+        .toLowerCase()
+        .replace(/[#|()[\]-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 3);
 
-      // अगर पहली खोज में कुछ न मिले तो उसी भाषा के ताज़ा वीडियो/गाने लाएँ
-      if (uniqueFresh.length < 3) {
-        const fallbackQuery =
-          targetType === 'song'
-            ? targetLang === 'bhojpuri'
-              ? 'New Bhojpuri Songs 2026'
-              : 'New Bollywood Songs 2026'
-            : 'Trending India videos 2026';
-        const fallbackVideos = await searchVideos(fallbackQuery);
-        if (currentItemRef.current !== current) return;
-        for (const item of fallbackVideos) {
-          if (!known.has(item.id) && !uniqueFresh.some((v) => v.id === item.id)) {
-            uniqueFresh.push(item);
-          }
-        }
-      }
+      const uniqueFresh = videos.filter((item) => {
+        if (known.has(item.id)) return false;
+        const t = item.title.toLowerCase();
+        // अगर नीचे आने वाले गाने में अभी चल रहे गाने के 2 या उससे ज़्यादा मुख्य शब्द हों तो उसे हटा दो
+        const matchCount = currentWords.filter((w) => t.includes(w)).length;
+        if (currentWords.length >= 2 && matchCount >= 2) return false;
+        return true;
+      });
 
       const strictMatched = uniqueFresh.filter((item) => {
         if (targetType === 'song') {
@@ -521,7 +528,6 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         return true;
       });
 
-      // सख़्त फ़िल्टर से लिस्ट कभी खाली न हो, इसलिए कम मिलने पर बाकी असली वीडियो भी जोड़ दें
       const finalMatched = (strictMatched.length >= 3 ? strictMatched : uniqueFresh).slice(0, RELATED_FETCH_LIMIT);
 
       if (finalMatched.length > 0) {
@@ -600,7 +606,8 @@ export function PlayerProvider({ children }: PlayerProviderProps) {
         }
       }
 
-      void ensureRelated(true);
+      // हर गाने पर ज़बरदस्ती सर्च नहीं करेगा — सिर्फ़ तब सर्च करेगा जब लिस्ट में 5 से कम गाने बचें
+      void ensureRelated(false);
 
       if (window.__GRB_VIDEO_MODE__ && !document.hidden) {
         setStatus('ready');
