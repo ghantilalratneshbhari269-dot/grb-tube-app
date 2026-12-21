@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type TouchEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type TouchEvent } from 'react';
 import { Loader2, RefreshCw, RotateCw, Tv, Music, X, ChevronDown } from 'lucide-react';
 import VideoCard from '@/components/VideoCard';
 import {
@@ -20,7 +20,7 @@ interface TubeSectionProps {
 }
 
 const PULL_THRESHOLD = 72;
-const SWIPE_DOWN_MINIMIZE_PX = 45;
+const SWIPE_DOWN_MINIMIZE_PX = 40;
 const ALL_MIX_QUERIES = [
   'Trending India videos 2026',
   'New Bhojpuri Hindi songs 2026',
@@ -74,7 +74,21 @@ export default function TubeSection({
     watchOpenRef.current = watchOpen;
   }, [watchOpen]);
 
-  // पक्का Android बैक बटन सपोर्ट (Capacitor + Cordova + Browser popstate)
+  // ग्लोबल मिनी-प्लेयर इवेंट
+  useEffect(() => {
+    const onForceMinimize = () => {
+      if (watchOpenRef.current) {
+        setWatchOpen(false);
+        setDragOffset(0);
+      }
+    };
+    window.addEventListener('grb-minimize-player', onForceMinimize);
+    return () => {
+      window.removeEventListener('grb-minimize-player', onForceMinimize);
+    };
+  }, []);
+
+  // पक्का Android बैक बटन सपोर्ट (Capacitor + Hardware Back + Browser popstate)
   useEffect(() => {
     const minimizeIfOpen = (e?: Event) => {
       if (watchOpenRef.current) {
@@ -87,22 +101,20 @@ export default function TubeSection({
       return false;
     };
 
-    // 1. Browser / WebView popstate
     if (watchOpen) {
       window.history.pushState({ grbWatch: true }, '');
     }
+
     const onPopState = () => {
       minimizeIfOpen();
     };
-    window.addEventListener('popstate', onPopState);
-
-    // 2. Android hardware backbutton event
     const onHardwareBack = (e: Event) => {
       minimizeIfOpen(e);
     };
+
+    window.addEventListener('popstate', onPopState);
     document.addEventListener('backbutton', onHardwareBack, true);
 
-    // 3. Capacitor App plugin listener (अगर विंडो पर मौजूद हो)
     let capHandle: { remove?: () => void } | null = null;
     try {
       const cap = (window as unknown as {
@@ -384,27 +396,26 @@ export default function TubeSection({
     setPullDistance(0);
   };
 
-  // YouTube जैसा लाइव Swipe Down (उंगली के साथ नीचे खिसकेगा)
-  const handlePlayerSwipeStart = (event: TouchEvent<HTMLDivElement>) => {
-    swipeStartYRef.current = event.touches[0]?.clientY ?? null;
+  // Pointer Events (Android WebView पर 100% सही Swipe Down)
+  const handlePlayerPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    swipeStartYRef.current = event.clientY;
     setDragOffset(0);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
-  const handlePlayerSwipeMove = (event: TouchEvent<HTMLDivElement>) => {
+  const handlePlayerPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (swipeStartYRef.current === null) return;
-    const currentY = event.touches[0]?.clientY ?? swipeStartYRef.current;
-    const delta = currentY - swipeStartYRef.current;
+    const delta = event.clientY - swipeStartYRef.current;
     if (delta > 0) {
-      setDragOffset(Math.min(delta, 220));
+      setDragOffset(Math.min(delta, 260));
     } else {
       setDragOffset(0);
     }
   };
 
-  const handlePlayerSwipeEnd = (event: TouchEvent<HTMLDivElement>) => {
+  const handlePlayerPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (swipeStartYRef.current === null) return;
-    const endY = event.changedTouches[0]?.clientY ?? swipeStartYRef.current;
-    const delta = endY - swipeStartYRef.current;
+    const delta = event.clientY - swipeStartYRef.current;
     swipeStartYRef.current = null;
     if (delta >= SWIPE_DOWN_MINIMIZE_PX || dragOffset >= SWIPE_DOWN_MINIMIZE_PX) {
       setWatchOpen(false);
@@ -459,12 +470,18 @@ export default function TubeSection({
         >
           {watchOpen && (
             <div
-              onTouchStart={handlePlayerSwipeStart}
-              onTouchMove={handlePlayerSwipeMove}
-              onTouchEnd={handlePlayerSwipeEnd}
-              className="flex h-6 w-full shrink-0 touch-none items-center justify-center bg-black"
+              onPointerDown={handlePlayerPointerDown}
+              onPointerMove={handlePlayerPointerMove}
+              onPointerUp={handlePlayerPointerUp}
+              onPointerCancel={handlePlayerPointerUp}
+              onClick={() => {
+                setWatchOpen(false);
+                setDragOffset(0);
+              }}
+              className="flex h-9 w-full shrink-0 cursor-grab touch-none items-center justify-center gap-2 bg-[#111] active:cursor-grabbing"
             >
-              <span className="h-1 w-12 rounded-full bg-zinc-500" />
+              <span className="h-1.5 w-12 rounded-full bg-zinc-400" />
+              <span className="text-[10px] font-bold text-zinc-400">नीचे खींचें या टैप करें (छोटा करें)</span>
             </div>
           )}
 
@@ -508,9 +525,10 @@ export default function TubeSection({
           </div>
 
           <div
-            onTouchStart={watchOpen ? handlePlayerSwipeStart : undefined}
-            onTouchMove={watchOpen ? handlePlayerSwipeMove : undefined}
-            onTouchEnd={watchOpen ? handlePlayerSwipeEnd : undefined}
+            onPointerDown={watchOpen ? handlePlayerPointerDown : undefined}
+            onPointerMove={watchOpen ? handlePlayerPointerMove : undefined}
+            onPointerUp={watchOpen ? handlePlayerPointerUp : undefined}
+            onPointerCancel={watchOpen ? handlePlayerPointerUp : undefined}
             onClick={() => {
               if (!watchOpen) setWatchOpen(true);
             }}
