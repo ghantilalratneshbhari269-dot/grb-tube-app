@@ -3,61 +3,82 @@ import { Check, ChevronsDown, Heart, Loader2, RefreshCw, Share2, UserPlus, Volum
 import { fetchStreamLinks, searchVideos, searchVideosPaginated, type FeedItem } from '@/lib/youtube';
 import { usePlayer } from '@/context/playerContext';
 
-const SEEN_STORAGE_KEY = 'grb_seen_shorts_v2';
+const SEEN_STORAGE_KEY = 'grb_seen_shorts_v3';
 const FOLLOWED_CHANNELS_KEY = 'grb_followed_channels_v1';
 const MAX_SEEN_HISTORY = 1500;
 const KEEP_PREVIOUS_COUNT = 2;
 
-type ShortsCategoryId = 'all' | 'bhojpuri' | 'hindi' | 'punjabi' | 'romantic' | 'dj' | 'sad';
+type ShortsCategoryId =
+  | 'all'
+  | 'comedy'
+  | 'cricket'
+  | 'vlog'
+  | 'viral'
+  | 'bhojpuri'
+  | 'hindi'
+  | 'punjabi'
+  | 'dj';
 
 const SHORTS_CATEGORIES: Array<{ id: ShortsCategoryId; label: string }> = [
   { id: 'all', label: 'सभी' },
+  { id: 'viral', label: 'वायरल' },
+  { id: 'comedy', label: 'कॉमेडी' },
+  { id: 'cricket', label: 'क्रिकेट' },
+  { id: 'vlog', label: 'व्लॉग' },
   { id: 'bhojpuri', label: 'भोजपुरी' },
   { id: 'hindi', label: 'हिंदी' },
   { id: 'punjabi', label: 'पंजाबी' },
-  { id: 'romantic', label: 'रोमांटिक' },
   { id: 'dj', label: 'DJ' },
-  { id: 'sad', label: 'सैड' },
 ];
 
 const SHORTS_POOLS: Record<Exclude<ShortsCategoryId, 'all'>, string[]> = {
+  viral: [
+    'Trending India viral #shorts 2026',
+    'Amazing facts Hindi #shorts',
+    'Life hacks desi India #shorts',
+    'Motivation Hindi status #shorts',
+    'Car bike stunt India #shorts',
+    'Tech gadgets unboxing Hindi #shorts',
+    'Street food India #shorts',
+  ],
+  comedy: [
+    'Hindi funny comedy #shorts 2026',
+    'Desi comedy video India #shorts',
+    'Village comedy Hindi #shorts',
+    'Bhojpuri funny comedy #shorts',
+    'Prank funny video India #shorts',
+  ],
+  cricket: [
+    'India cricket highlights #shorts 2026',
+    'Virat Kohli Rohit Sharma #shorts',
+    'IPL best catches sixes #shorts',
+    'Gully cricket funny India #shorts',
+  ],
+  vlog: [
+    'Indian daily vlog #shorts 2026',
+    'Village life vlog India #shorts',
+    'Travel India beautiful places #shorts',
+    'Desi mini vlog Hindi #shorts',
+  ],
   bhojpuri: [
     'Wave Music Bhojpuri official #shorts',
-    'Worldwide Records Bhojpuri #shorts',
-    'Saregama Hum Bhojpuri #shorts',
-    'T-Series Hamaar Bhojpuri #shorts',
     'Pawan Singh official #shorts',
     'Khesari Lal Yadav official #shorts',
     'Shilpi Raj Bhojpuri #shorts',
-    'Neelkamal Singh Bhojpuri #shorts',
-    'Ritesh Pandey Bhojpuri #shorts',
-    'Arvind Akela Kallu #shorts',
     'Bhojpuri new song 2026 #shorts',
     'Bhojpuri arkestra dance India #shorts',
-    'Bhojpuri shayari status India #shorts',
   ],
   hindi: [
     'T-Series Hindi official #shorts',
     'Sony Music India #shorts',
-    'Zee Music Company #shorts',
     'Arijit Singh Hindi song #shorts',
-    'Jubin Nautiyal official #shorts',
     'Hindi Bollywood new song 2026 #shorts',
-    'Desi Hindi comedy India #shorts',
   ],
   punjabi: [
     'Speed Records Punjabi #shorts',
-    'White Hill Music Punjabi #shorts',
     'Diljit Dosanjh Karan Aujla #shorts',
     'Punjabi new song 2026 #shorts',
     'Haryanvi new song 2026 #shorts',
-  ],
-  romantic: [
-    'Hindi romantic song status #shorts',
-    'Bhojpuri romantic song #shorts',
-    'Punjabi romantic status #shorts',
-    'Arijit Singh love song #shorts',
-    'Jubin Nautiyal romantic #shorts',
   ],
   dj: [
     'Bhojpuri DJ remix song #shorts',
@@ -65,45 +86,25 @@ const SHORTS_POOLS: Record<Exclude<ShortsCategoryId, 'all'>, string[]> = {
     'Punjabi DJ hits #shorts',
     'Desi dance DJ remix #shorts',
   ],
-  sad: [
-    'Hindi sad song status #shorts',
-    'Bhojpuri sad song #shorts',
-    'Pawan Singh sad song #shorts',
-    'Khesari Lal sad status #shorts',
-    'Punjabi sad song status #shorts',
-  ],
 };
 
 function buildShortsPool(category: ShortsCategoryId): string[] {
-  if (category === 'bhojpuri') {
-    return [...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.dj];
+  if (category === 'all') {
+    return shuffleItems([
+      ...SHORTS_POOLS.viral,
+      ...SHORTS_POOLS.comedy,
+      ...SHORTS_POOLS.cricket,
+      ...SHORTS_POOLS.vlog,
+      ...SHORTS_POOLS.bhojpuri,
+      ...SHORTS_POOLS.hindi,
+      ...SHORTS_POOLS.punjabi,
+      ...SHORTS_POOLS.dj,
+    ]);
   }
-  if (category === 'hindi') {
-    return [...SHORTS_POOLS.hindi, ...SHORTS_POOLS.romantic, ...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.bhojpuri];
-  }
-  if (category === 'punjabi') {
-    return [...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.dj, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.bhojpuri];
-  }
-  if (category === 'romantic') {
-    return [...SHORTS_POOLS.romantic, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.punjabi];
-  }
-  if (category === 'dj') {
-    return [...SHORTS_POOLS.dj, ...SHORTS_POOLS.punjabi, ...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.hindi];
-  }
-  if (category === 'sad') {
-    return [...SHORTS_POOLS.sad, ...SHORTS_POOLS.hindi, ...SHORTS_POOLS.bhojpuri, ...SHORTS_POOLS.punjabi];
-  }
-  return [
-    ...SHORTS_POOLS.bhojpuri,
-    ...SHORTS_POOLS.hindi,
-    ...SHORTS_POOLS.punjabi,
-    ...SHORTS_POOLS.romantic,
-    ...SHORTS_POOLS.dj,
-    ...SHORTS_POOLS.sad,
-  ];
+  return [...SHORTS_POOLS[category], ...SHORTS_POOLS.viral.slice(0, 3)];
 }
 
-const QUERY_MODIFIERS = ['', 'latest 2026', 'official', 'new song', 'trending India', 'superhit'];
+const QUERY_MODIFIERS = ['', 'latest 2026', 'new', 'trending India', 'viral'];
 
 function getSeenIds(): Set<string> {
   try {
@@ -149,16 +150,13 @@ function saveFollowedChannels(channels: string[]) {
 
 function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
   const longOrFakePattern =
-    /(full video|full song|mashup|jukebox|non[\s-]?stop|audio song|lyrical video|full movie|episode|reupload|compilation|reaction video|teaser reaction|part\s*\d+\s*of\s*\d+)/i;
+    /(full movie|full episode|jukebox|non[\s-]?stop|1 hour|2 hour|playlist)/i;
 
   const foreignScriptPattern = /[\u0400-\u04FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0E00-\u0E7F]/;
 
-  const indianContextPattern =
-    /([\u0900-\u097F\u0A00-\u0A7F]|bhojpuri|hindi|punjabi|haryanvi|desi|india|indian|bollywood|pawan|khesari|shilpi|neelkamal|ritesh|kallu|amrapali|akanksha|kajal|nirahua|manoj|arijit|jubin|neha|badshah|diljit|karan|sidhu|wave music|worldwide|saregama|t-series|zee music|sony music|speed records|tips|yrf|grb|bihar|up|punjab|patna|dj|geet|gana|pyar|dil|jaan|saajan|piya|holi|chaita|vivah|shaadi|shayari)/i;
-
   return items.filter((item) => {
     const dur = typeof item.duration === 'number' ? item.duration : 0;
-    if (dur < 4 || dur > 65) return false;
+    if (dur > 0 && (dur < 4 || dur > 90)) return false;
 
     const title = (item.title || '').trim();
     const channel = (item.channel || '').trim();
@@ -166,7 +164,6 @@ function filterGenuineShorts(items: FeedItem[]): FeedItem[] {
 
     if (longOrFakePattern.test(title) || longOrFakePattern.test(channel)) return false;
     if (foreignScriptPattern.test(title) || foreignScriptPattern.test(channel)) return false;
-    if (!indianContextPattern.test(`${title} ${channel}`)) return false;
 
     return true;
   });
@@ -674,69 +671,4 @@ export default function ShortsSection() {
                         autoNext ? 'bg-cyan-400 text-black' : 'bg-black/55 text-zinc-300'
                       }`}
                     >
-                      <ChevronsDown className="h-5 w-5" />
-                    </span>
-                    <span className="text-[10px] font-bold">{autoNext ? 'Auto ON' : 'Auto OFF'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setMuted((m) => !m)}
-                    className="flex flex-col items-center gap-1 text-white active:scale-90"
-                  >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
-                      {muted ? <VolumeX className="h-5 w-5 text-red-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
-                    </span>
-                    <span className="text-[10px] font-bold">{muted ? 'म्यूट' : 'आवाज़'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => shareShort(item)}
-                    className="flex flex-col items-center gap-1 text-white active:scale-90"
-                  >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
-                      <Share2 className="h-5 w-5 text-white" />
-                    </span>
-                    <span className="text-[10px] font-bold">शेयर</span>
-                  </button>
-                </div>
-
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-3 pb-20 pt-10 pr-16">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-xs font-extrabold text-cyan-300">@{item.channel}</p>
-                    <button
-                      type="button"
-                      onClick={() => toggleFollow(item.channel)}
-                      className={`pointer-events-auto flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold transition active:scale-95 ${
-                        isFollowed
-                          ? 'border border-cyan-400/60 bg-cyan-400/20 text-cyan-200'
-                          : 'bg-white text-black'
-                      }`}
-                    >
-                      {isFollowed ? (
-                        <>
-                          <Check className="h-3 w-3" /> Following
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="h-3 w-3" /> फॉलो
-                        </>
-                      )}
-                    </button>
-                    {item.duration ? (
-                      <span className="rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold text-zinc-200">
-                        {formatSeconds(item.duration)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-white">{item.title}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
+                      <ChevronsDown className="h-5 w
