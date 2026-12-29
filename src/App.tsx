@@ -15,7 +15,7 @@ import { DEFAULT_FEED_QUERY } from '@/data/feed';
 import { SECTIONS, type SectionId } from '@/data/sections';
 import type { SearchSort } from '@/lib/youtube';
 import GrbAiScreen from '@/ai/GrbAiScreen';
-import WorldGame from '@/games/WorldGame';
+import WorldGame from '@/Games/WorldGame';
 
 function AppShell() {
   const [section, setSection] = useState<SectionId>('tube');
