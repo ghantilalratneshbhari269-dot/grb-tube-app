@@ -4,18 +4,28 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export const MODEL_GROUPS = {
+  roadCore: ['Road Bits.glb', 'Police Car.glb'],
   vehicles: [
-    'Police Car.glb',
-    'SUV.glb',
-    'Van.glb',
-    'Car.glb',
-    'Car-ungqkUtRU.glb',
     'Sports Car.glb',
     'Sports Car-Gzj704DXdr.glb',
+    'Car.glb',
+    'Car-ungqkUtRU.glb',
+    'SUV.glb',
+    'Van.glb',
     'Bus.glb',
     'Pickup Truck.glb',
     'Motorcycle.glb',
     'Bicycle.glb',
+  ],
+  roadAndTraffic: [
+    'Traffic Light.glb',
+    'Stop sign.glb',
+    'Bus Stop.glb',
+    'Bus stop sign.glb',
+    'Fire hydrant.glb',
+    'Power Box.glb',
+    'Cone.glb',
+    'Manhole Cover.glb',
   ],
   buildings: [
     'Big Building.glb',
@@ -25,22 +35,6 @@ export const MODEL_GROUPS = {
     'Building Red Corner.glb',
     'Pizza Corner.glb',
     'Greenhouse.glb',
-    'Gb Blank.glb',
-    'RB Blank.glb',
-    'Roof Exit.glb',
-    'Fire Exit.glb',
-  ],
-  roadAndTraffic: [
-    'Road Bits.glb',
-    'Traffic Light.glb',
-    'Stop sign.glb',
-    'Bus Stop.glb',
-    'Bus stop sign.glb',
-    'Manhole Cover.glb',
-    'Floor Hole.glb',
-    'Cone.glb',
-    'Power Box.glb',
-    'Fire hydrant.glb',
   ],
   characters: [
     'Man.glb',
@@ -57,8 +51,6 @@ export const MODEL_GROUPS = {
     'ATM.glb',
     'Mailbox.glb',
     'Billboard.glb',
-    'Air conditioner.glb',
-    'Washing Line.glb',
     'Fence.glb',
     'Fence End.glb',
     'Fence Piece.glb',
@@ -71,6 +63,15 @@ export const MODEL_GROUPS = {
     'Yellow Post-it.glb',
     'Adventure.glb',
   ],
+  specialYard: [
+    'Roof Exit.glb',
+    'Fire Exit.glb',
+    'Air conditioner.glb',
+    'Washing Line.glb',
+    'Floor Hole.glb',
+    'Gb Blank.glb',
+    'RB Blank.glb',
+  ],
 } as const;
 
 type GroupKey = keyof typeof MODEL_GROUPS;
@@ -78,7 +79,7 @@ type GameMode = 'Open' | 'Driving' | 'Adventure' | 'Superhero' | 'Island' | 'Bus
 
 const GAME_MODES: Array<{ id: GameMode; label: string; subtitle: string }> = [
   { id: 'Open', label: 'Open World', subtitle: 'शहर में घूमो या गाड़ी चलाओ' },
-  { id: 'Driving', label: 'Driving', subtitle: 'पुलिस कार और ट्रैफ़िक टेस्ट' },
+  { id: 'Driving', label: 'Driving', subtitle: 'पुलिस कार और ट्रैफ़िक लेन' },
   { id: 'Adventure', label: 'Adventure', subtitle: 'सड़क, पेड़ और प्रॉप्स एक्सप्लोर' },
   { id: 'Superhero', label: 'Superhero', subtitle: 'ऊँचा कैमरा और फ़्री रोम' },
   { id: 'Island', label: 'Island', subtitle: 'बाहरी ज़ोन और व्यू' },
@@ -86,16 +87,102 @@ const GAME_MODES: Array<{ id: GameMode; label: string; subtitle: string }> = [
   { id: 'Racing', label: 'Racing', subtitle: 'स्पोर्ट्स कार स्पीड मोड' },
 ];
 
-const GROUP_CONFIG: Record<
-  GroupKey,
-  { size: number; spacing: number; startX: number; startZ: number; yOffset?: number }
-> = {
-  roadAndTraffic: { size: 90, spacing: 18, startX: 0, startZ: 0 },
-  vehicles: { size: 3.6, spacing: 8, startX: -26, startZ: 14 },
-  buildings: { size: 22, spacing: 26, startX: -42, startZ: -38 },
-  characters: { size: 2.1, spacing: 4, startX: -8, startZ: 11 },
-  natureAndProps: { size: 4.5, spacing: 8, startX: 20, startZ: -24 },
+const MODEL_SIZE_OVERRIDES: Record<string, number> = {
+  'Road Bits.glb': 160,
+  'Police Car.glb': 4.2,
+  'Sports Car.glb': 4.2,
+  'Sports Car-Gzj704DXdr.glb': 4.2,
+  'Car.glb': 4.0,
+  'Car-ungqkUtRU.glb': 4.0,
+  'SUV.glb': 4.5,
+  'Van.glb': 5.0,
+  'Bus.glb': 10.5,
+  'Pickup Truck.glb': 5.2,
+  'Motorcycle.glb': 2.2,
+  'Bicycle.glb': 1.8,
+  'Traffic Light.glb': 6.5,
+  'Stop sign.glb': 3.2,
+  'Bus Stop.glb': 5.5,
+  'Bus stop sign.glb': 3.2,
+  'Fire hydrant.glb': 1.4,
+  'Power Box.glb': 2.2,
+  'Cone.glb': 1.0,
+  'Manhole Cover.glb': 1.4,
+  'Big Building.glb': 34,
+  'Brown Building.glb': 28,
+  'Building Green.glb': 26,
+  'Building Red.glb': 26,
+  'Building Red Corner.glb': 28,
+  'Pizza Corner.glb': 22,
+  'Greenhouse.glb': 18,
+  'Tree.glb': 12,
+  'Planter & Bushes.glb': 5.5,
+  'Bench.glb': 2.4,
+  'Billboard.glb': 9,
+  'Fence.glb': 6,
+  'Fence End.glb': 3,
+  'Fence Piece.glb': 4,
+  'Dumpster.glb': 3.8,
+  'Trash Can.glb': 1.5,
+  'trah bag grey.glb': 1.2,
+  'Roof Exit.glb': 6,
+  'Fire Exit.glb': 6,
+  'Floor Hole.glb': 4,
 };
+
+function computeLayout(groupKey: GroupKey, file: string, index: number): {
+  size: number;
+  pos: [number, number, number];
+  rotY: number;
+} {
+  const size = MODEL_SIZE_OVERRIDES[file] ?? 3.2;
+
+  if (file === 'Road Bits.glb') {
+    return { size, pos: [0, 0, 0], rotY: 0 };
+  }
+  if (file === 'Police Car.glb') {
+    return { size, pos: [0, 0, 12], rotY: 0 };
+  }
+
+  switch (groupKey) {
+    case 'vehicles': {
+      const laneX = index % 2 === 0 ? -7.5 : 7.5;
+      const z = -12 - Math.floor(index / 2) * 18;
+      return { size, pos: [laneX, 0, z], rotY: 0 };
+    }
+    case 'roadAndTraffic': {
+      const sideX = index % 2 === 0 ? -15 : 15;
+      const z = 24 - Math.floor(index / 2) * 16;
+      return { size, pos: [sideX, 0, z], rotY: index % 2 === 0 ? Math.PI / 2 : -Math.PI / 2 };
+    }
+    case 'buildings': {
+      const col = index % 4;
+      const row = Math.floor(index / 4);
+      const x = -85 + col * 58;
+      const z = -65 - row * 60;
+      return { size, pos: [x, 0, z], rotY: 0 };
+    }
+    case 'characters': {
+      const x = -18 - (index % 2) * 4;
+      const z = 18 + Math.floor(index / 2) * 5;
+      return { size: 2.0, pos: [x, 0, z], rotY: Math.PI / 2 };
+    }
+    case 'natureAndProps': {
+      const col = index % 5;
+      const row = Math.floor(index / 5);
+      const x = 32 + col * 11;
+      const z = -45 + row * 14;
+      return { size, pos: [x, 0, z], rotY: 0 };
+    }
+    case 'specialYard': {
+      const col = index % 4;
+      const row = Math.floor(index / 4);
+      return { size, pos: [125 + col * 14, 0, -125 - row * 14], rotY: 0 };
+    }
+    default:
+      return { size, pos: [0, 0, 0], rotY: 0 };
+  }
+}
 
 export async function loadGroupedModels(
   files: string[],
@@ -107,51 +194,36 @@ export async function loadGroupedModels(
   ) => Promise<void>
 ) {
   const fileSet = new Set(files);
+  const placed = new Set<string>();
 
   for (const groupKey of Object.keys(MODEL_GROUPS) as GroupKey[]) {
-    const cfg = GROUP_CONFIG[groupKey];
     const list = MODEL_GROUPS[groupKey].filter((name) => fileSet.has(name));
-
     let i = 0;
     for (const file of list) {
-      if (file === 'Road Bits.glb') {
-        await placeFn(file, cfg.size, [0, 0, 0], 0);
-        continue;
-      }
-      if (file === 'Police Car.glb') {
-        await placeFn(file, 3.6, [0, 0, 5], 0);
-        continue;
-      }
-      if (file === 'Fire hydrant.glb') {
-        await placeFn(file, 2.0, [5.5, 0, 8], 0);
-        continue;
-      }
-      if (file === 'Stop sign.glb') {
-        await placeFn(file, 3.2, [6.5, 0, 2], 0);
-        continue;
-      }
-      if (file === 'Traffic Light.glb') {
-        await placeFn(file, 6.2, [7.5, 0, -4], 0);
-        continue;
-      }
-      if (file === 'Power Box.glb') {
-        await placeFn(file, 2.8, [9.5, 0, -10], 0);
-        continue;
-      }
-
-      const col = i % 4;
-      const row = Math.floor(i / 4);
-      const x = cfg.startX + col * cfg.spacing;
-      const z = cfg.startZ + row * cfg.spacing;
-      const rotY = groupKey === 'buildings' ? (col % 2 === 0 ? 0 : Math.PI / 2) : 0;
-
+      if (placed.has(file)) continue;
+      placed.add(file);
+      const layout = computeLayout(groupKey, file, i);
       try {
-        await placeFn(file, cfg.size, [x, cfg.yOffset ?? 0, z], rotY);
+        await placeFn(file, layout.size, layout.pos, layout.rotY);
       } catch {
-        // किसी एक मॉडल में दिक्कत आए तो बाक़ी ग्रुप न रुकें
+        // किसी एक मॉडल में दिक्कत आए तो बाक़ी सीन न रुके
       }
       i++;
     }
+  }
+
+  // models.json में यदि कोई अतिरिक्त फ़ाइल बची हो तो उसे भी साइड यार्ड में रखें
+  let extraIdx = 0;
+  for (const file of files) {
+    if (placed.has(file)) continue;
+    const col = extraIdx % 4;
+    const row = Math.floor(extraIdx / 4);
+    try {
+      await placeFn(file, 3.0, [160 + col * 12, 0, -160 - row * 12], 0);
+    } catch {
+      // ignore
+    }
+    extraIdx++;
   }
 }
 
@@ -184,18 +256,21 @@ export default function WorldGame({ onExit }: WorldGameProps) {
     const car = playerCarRef.current;
     if (!cam || !ctrl) return;
 
-    const base = car ? car.position : new THREE.Vector3(0, 0, 5);
+    const base = car ? car.position : new THREE.Vector3(0, 0, 12);
     if (nextMode === 'Superhero' || nextMode === 'Island') {
-      cam.position.set(base.x + 28, base.y + 24, base.z + 32);
+      cam.position.set(base.x + 28, base.y + 30, base.z + 36);
       setCamLabel('Top');
     } else if (nextMode === 'Racing') {
-      cam.position.set(base.x + 9, base.y + 5, base.z + 14);
+      cam.position.set(base.x + 6, base.y + 4.5, base.z + 13);
       setCamLabel('Third');
+    } else if (nextMode === 'Business') {
+      cam.position.set(base.x - 45, base.y + 38, base.z - 55);
+      setCamLabel('Top');
     } else {
-      cam.position.set(base.x + 14, base.y + 9, base.z + 19);
+      cam.position.set(base.x + 11, base.y + 7.5, base.z + 18);
       setCamLabel('Third');
     }
-    ctrl.target.set(base.x, base.y + 1.5, base.z);
+    ctrl.target.set(base.x, base.y + 1.5, base.z - 6);
     ctrl.update();
   };
 
@@ -212,16 +287,16 @@ export default function WorldGame({ onExit }: WorldGameProps) {
     document.body.style.overflow = 'hidden';
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1f2b3a);
-    scene.fog = new THREE.FogExp2(0x1f2b3a, 0.006);
+    scene.background = new THREE.Color(0x233245);
+    scene.fog = new THREE.FogExp2(0x233245, 0.0035);
 
     const camera = new THREE.PerspectiveCamera(
       60,
       container.clientWidth / Math.max(container.clientHeight, 1),
-      0.1,
-      3000
+      0.2,
+      4000
     );
-    camera.position.set(14, 9, 24);
+    camera.position.set(11, 7.5, 30);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -248,14 +323,12 @@ export default function WorldGame({ onExit }: WorldGameProps) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI * 0.49;
-    controls.target.set(0, 1.5, 5);
+    controls.target.set(0, 1.5, 6);
     controlsRef.current = controls;
 
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x2a3647, 1.35);
-    scene.add(hemi);
-
+    scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x2a3647, 1.35));
     const dirLight = new THREE.DirectionalLight(0xfff4e0, 2.5);
-    dirLight.position.set(30, 50, 25);
+    dirLight.position.set(40, 70, 35);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(1024, 1024);
     scene.add(dirLight);
@@ -304,7 +377,7 @@ export default function WorldGame({ onExit }: WorldGameProps) {
           if (Array.isArray(data.files)) allowedFiles = data.files;
         }
       } catch {
-        // models.json न मिले तो डिफ़ॉल्ट ग्रुप लिस्ट
+        // fallback list
       }
 
       const placeFile = async (
@@ -320,7 +393,7 @@ export default function WorldGame({ onExit }: WorldGameProps) {
         scene.add(gltf.scene);
         if (file === 'Police Car.glb') {
           playerCarRef.current = gltf.scene;
-          controls.target.set(gltf.scene.position.x, gltf.scene.position.y + 1.5, gltf.scene.position.z);
+          applyModeCamera(mode);
         }
         count += 1;
         setLoadedCount(count);
@@ -347,7 +420,7 @@ export default function WorldGame({ onExit }: WorldGameProps) {
       rafId = requestAnimationFrame(animate);
       const keys = keysRef.current;
       const car = playerCarRef.current;
-      const step = mode === 'Racing' ? 0.36 : 0.18;
+      const step = mode === 'Racing' ? 0.42 : 0.2;
       let moving = false;
 
       if (car) {
@@ -369,7 +442,7 @@ export default function WorldGame({ onExit }: WorldGameProps) {
 
       if (now - lastSpeedUpdate > 140) {
         lastSpeedUpdate = now;
-        setSpeedKmh(moving ? (mode === 'Racing' ? 118 : 54) : 0);
+        setSpeedKmh(moving ? (mode === 'Racing' ? 132 : 58) : 0);
       }
 
       controls.update();
@@ -403,7 +476,6 @@ export default function WorldGame({ onExit }: WorldGameProps) {
   if (!isOpen) return null;
 
   const currentModeInfo = GAME_MODES.find((m) => m.id === mode) ?? GAME_MODES[0];
-
   const setHold = (key: string, active: boolean) => {
     keysRef.current[key] = active;
   };
@@ -421,7 +493,6 @@ export default function WorldGame({ onExit }: WorldGameProps) {
         touchAction: 'none',
       }}
     >
-      {/* Top Bar */}
       <div
         style={{
           display: 'flex',
@@ -487,7 +558,6 @@ export default function WorldGame({ onExit }: WorldGameProps) {
         </div>
       </div>
 
-      {/* Sub-header & Camera Controls */}
       <div
         style={{
           display: 'flex',
@@ -504,34 +574,31 @@ export default function WorldGame({ onExit }: WorldGameProps) {
           <strong>{currentModeInfo.label}</strong> —{' '}
           <span style={{ color: '#cbd5e1' }}>{currentModeInfo.subtitle}</span>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            onClick={() => {
-              const cam = cameraRef.current;
-              if (!cam) return;
-              if (camLabel === 'Third') {
-                cam.position.set(0, 32, 24);
-                setCamLabel('Top');
-              } else {
-                cam.position.set(14, 9, 24);
-                setCamLabel('Third');
-              }
-            }}
-            style={{
-              background: '#1e293b',
-              color: '#fff',
-              border: '1px solid rgba(255,255,255,0.15)',
-              borderRadius: 6,
-              padding: '4px 9px',
-              cursor: 'pointer',
-            }}
-          >
-            {camLabel} View
-          </button>
-        </div>
+        <button
+          onClick={() => {
+            const cam = cameraRef.current;
+            if (!cam) return;
+            if (camLabel === 'Third') {
+              cam.position.set(0, 46, 36);
+              setCamLabel('Top');
+            } else {
+              cam.position.set(11, 7.5, 30);
+              setCamLabel('Third');
+            }
+          }}
+          style={{
+            background: '#1e293b',
+            color: '#fff',
+            border: '1px solid rgba(255,255,255,0.15)',
+            borderRadius: 6,
+            padding: '4px 9px',
+            cursor: 'pointer',
+          }}
+        >
+          {camLabel} View
+        </button>
       </div>
 
-      {/* 3D Canvas */}
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
         <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
@@ -553,7 +620,6 @@ export default function WorldGame({ onExit }: WorldGameProps) {
           </div>
         )}
 
-        {/* Mobile Touch Controls */}
         <div
           style={{
             position: 'absolute',
@@ -601,7 +667,6 @@ export default function WorldGame({ onExit }: WorldGameProps) {
         </div>
       </div>
 
-      {/* Bottom 7 Modes Bar */}
       <div
         style={{
           display: 'flex',
